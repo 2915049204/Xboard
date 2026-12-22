@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { CopyOutlined, KeyOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons-vue'
 import { message, type TablePaginationConfig } from 'ant-design-vue'
 import { api } from '../../admin/api'
-import { formatTime, type AdminPlan, type AdminQuotaConfig } from '../../admin/types'
+import { formatTime, type AdminPlan } from '../../admin/types'
 
 interface AdminLicenseRow {
   id: number
@@ -42,11 +42,6 @@ const error = ref('')
 const formError = ref('')
 const open = ref(false)
 const busy = ref(false)
-const quotaSaving = ref(false)
-const guestQuota = reactive<AdminQuotaConfig>({
-  guestDevConnLimit: 2,
-  guestOpsConnLimit: 2,
-})
 const editing = ref<AdminPlan | null>(null)
 const form = reactive({
   slug: '',
@@ -91,39 +86,12 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [plansRes, quotaRes] = await Promise.all([
-      api<{ plans: AdminPlan[] }>('/api/admin/plans'),
-      api<AdminQuotaConfig>('/api/admin/quota-config').catch(() => null),
-    ])
-    rows.value = plansRes.plans
-    if (quotaRes) {
-      guestQuota.guestDevConnLimit = quotaRes.guestDevConnLimit
-      guestQuota.guestOpsConnLimit = quotaRes.guestOpsConnLimit
-    }
+    const result = await api<{ plans: AdminPlan[] }>('/api/admin/plans')
+    rows.value = result.plans
   } catch (err) {
     error.value = err instanceof Error ? err.message : '加载失败'
   } finally {
     loading.value = false
-  }
-}
-
-async function saveGuestQuota() {
-  quotaSaving.value = true
-  try {
-    const saved = await api<AdminQuotaConfig>('/api/admin/quota-config', {
-      method: 'PUT',
-      body: {
-        guestDevConnLimit: Math.max(0, Math.floor(Number(guestQuota.guestDevConnLimit || 0))),
-        guestOpsConnLimit: Math.max(0, Math.floor(Number(guestQuota.guestOpsConnLimit || 0))),
-      },
-    })
-    guestQuota.guestDevConnLimit = saved.guestDevConnLimit
-    guestQuota.guestOpsConnLimit = saved.guestOpsConnLimit
-    message.success('未登录访客连接配额已保存')
-  } catch (err) {
-    message.error(err instanceof Error ? err.message : '保存失败')
-  } finally {
-    quotaSaving.value = false
   }
 }
 
@@ -416,7 +384,7 @@ onMounted(load)
     <template v-if="activeTab === 'plans'">
       <a-card :bordered="false" class="adm-toolbar-card">
         <div class="adm-toolbar-row">
-          <span class="adm-sub-text">这里的套餐会同步到官网定价页和客户端开通会员弹窗。价格大于 0 的套餐可购买并生成激活码。</span>
+          <span class="adm-sub-text">此处保留原有套餐记录。Xboard Free 不使用套餐额度，访客和登录用户均可不限量创建连接。</span>
           <a-space>
             <a-button :loading="loading" @click="load">
               <template #icon><ReloadOutlined /></template>
@@ -431,25 +399,6 @@ onMounted(load)
       </a-card>
 
       <a-alert v-if="error" :message="error" type="error" show-icon />
-
-      <a-card :bordered="false" title="未登录访客连接配额" size="small">
-        <template #extra>
-          <a-button type="primary" size="small" :loading="quotaSaving" @click="saveGuestQuota">保存配额</a-button>
-        </template>
-        <a-space wrap :size="24" align="center">
-          <div>
-            <span class="adm-sub-text" style="margin-right: 8px">开发连接上限（数据库 / Redis）</span>
-            <a-input-number v-model:value="guestQuota.guestDevConnLimit" :min="0" :max="999" style="width: 110px" />
-            <span class="adm-sub-text" style="margin-left: 6px">{{ guestQuota.guestDevConnLimit === 0 ? '不限' : '个' }}</span>
-          </div>
-          <div>
-            <span class="adm-sub-text" style="margin-right: 8px">运维连接上限（SSH / 隧道 / 串口等）</span>
-            <a-input-number v-model:value="guestQuota.guestOpsConnLimit" :min="0" :max="999" style="width: 110px" />
-            <span class="adm-sub-text" style="margin-left: 6px">{{ guestQuota.guestOpsConnLimit === 0 ? '不限' : '个' }}</span>
-          </div>
-          <span class="adm-sub-text">填 0 表示不限制；超限时客户端自动引导用户登录或升级会员。</span>
-        </a-space>
-      </a-card>
 
       <a-card :bordered="false">
         <a-table
@@ -486,10 +435,10 @@ onMounted(load)
               </a-tag>
             </template>
             <template v-else-if="column.key === 'deviceLimit'">
-              {{ record.deviceLimit }} 台
+              {{ record.deviceLimit ? record.deviceLimit + ' 台' : '不限' }}
             </template>
             <template v-else-if="column.key === 'storageMb'">
-              {{ record.storageMb >= 1024 ? `${(record.storageMb / 1024).toFixed(record.storageMb % 1024 === 0 ? 0 : 1)} GB` : `${record.storageMb} MB` }}
+              {{ record.storageMb === 0 ? '不限' : record.storageMb >= 1024 ? `${(record.storageMb / 1024).toFixed(record.storageMb % 1024 === 0 ? 0 : 1)} GB` : `${record.storageMb} MB` }}
             </template>
             <template v-else-if="column.key === 'status'">
               <a-tag :color="record.status === 'active' ? 'success' : 'default'">

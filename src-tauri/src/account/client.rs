@@ -6,7 +6,7 @@ use std::time::Duration;
 
 const DEFAULT_API_BASE: &str = match option_env!("XB_API_BASE") {
     Some(v) if !v.is_empty() => v,
-    _ => "https://xboard.com.cn",
+    _ => "",
 };
 
 static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
@@ -33,8 +33,10 @@ pub fn api_bases() -> Vec<String> {
     }
     if cfg!(debug_assertions) {
         vec!["http://localhost:5174".to_string()]
+    } else if DEFAULT_API_BASE.trim().is_empty() {
+        Vec::new()
     } else {
-        vec![DEFAULT_API_BASE.trim_end_matches('/').to_string()]
+        vec![DEFAULT_API_BASE.trim().trim_end_matches('/').to_string()]
     }
 }
 
@@ -107,6 +109,9 @@ pub async fn request_json<T: DeserializeOwned>(
     body: Option<Value>,
 ) -> Result<T, String> {
     let bases = api_bases();
+    if bases.is_empty() {
+        return Err("未配置云服务。请设置 XB_API_BASE 指向自建后台，重启后再试。本地功能无需登录。".into());
+    }
     let device_name_header = url_encode(&current_device_name());
     let platform = current_platform();
     let mut last_err = String::from("无法连接云端服务");

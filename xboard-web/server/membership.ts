@@ -7,17 +7,13 @@ import {
   sendFeishuCard,
 } from './feishu'
 import { sendLicenseMail } from './mail'
-import { checkRateLimit, extractClientIp, resolveCorsOrigin, safeEqualStr } from './security'
+import { resolveCorsOrigin, safeEqualStr } from './security'
 import type { Req, Res } from './admin'
 import {
-  clientIpFrom,
-  createPayment,
-  deviceFromUa,
   moneyText,
   originFromReq,
   queryPayment,
   verifyNotify,
-  type PayType,
 } from './pay'
 
 function send(res: Res, status: number, data: unknown, req?: Req) {
@@ -110,7 +106,7 @@ function mapPlan(row: mysql.RowDataPacket) {
     price: Number(row.price || 0),
     periodLabel: String(row.period_label || ''),
     durationDays: row.duration_days == null ? null : Number(row.duration_days),
-    deviceLimit: Number(row.device_limit || 1),
+    deviceLimit: Number(row.device_limit ?? 1),
     storageMb: Number(row.storage_mb || 0),
     devConnLimit: Math.max(0, Number(row.dev_conn_limit || 0)),
     opsConnLimit: Math.max(0, Number(row.ops_conn_limit || 0)),
@@ -120,34 +116,6 @@ function mapPlan(row: mysql.RowDataPacket) {
     sortOrder: Number(row.sort_order || 0),
     sellable: Number(row.price || 0) > 0,
   }
-}
-
-export async function getGuestQuota(pool: mysql.Pool) {
-  const [rows] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT k, v FROM xb_app_config WHERE k IN ('guest_dev_conn_limit', 'guest_ops_conn_limit')`,
-  )
-  const map = new Map<string, string>()
-  for (const row of rows) map.set(String(row.k), String(row.v))
-  const parseLimit = (raw: string | undefined, fallback: number) => {
-    if (raw == null || raw === '') return fallback
-    const n = Math.floor(Number(raw))
-    return Number.isFinite(n) && n >= 0 ? n : fallback
-  }
-  return {
-    guestDevConnLimit: parseLimit(map.get('guest_dev_conn_limit'), 2),
-    guestOpsConnLimit: parseLimit(map.get('guest_ops_conn_limit'), 2),
-  }
-}
-
-export async function setGuestQuota(pool: mysql.Pool, devLimit: number, opsLimit: number) {
-  const dev = Math.max(0, Math.floor(Number.isFinite(devLimit) ? devLimit : 2))
-  const ops = Math.max(0, Math.floor(Number.isFinite(opsLimit) ? opsLimit : 2))
-  await pool.query(
-    `INSERT INTO xb_app_config (k, v) VALUES ('guest_dev_conn_limit', ?), ('guest_ops_conn_limit', ?)
-     ON DUPLICATE KEY UPDATE v = VALUES(v)`,
-    [String(dev), String(ops)],
-  )
-  return { guestDevConnLimit: dev, guestOpsConnLimit: ops }
 }
 
 function mapOrder(row: mysql.RowDataPacket) {
@@ -169,113 +137,24 @@ function mapOrder(row: mysql.RowDataPacket) {
   }
 }
 
-const DEFAULT_PLANS = [
-  {
-    slug: 'free',
-    name: '免费版',
-    subtitle: '满足个人日常开发与运维核心需求',
-    price: 0,
-    periodLabel: '永久免费',
-    durationDays: 0,
-    deviceLimit: 1,
-    storageMb: 100,
-    devConnLimit: 5,
-    opsConnLimit: 5,
-    features: ['Database / Redis / SSH / SFTP 核心能力', '开发 / 运维各 5 个连接 · 1 条内网穿透', 'Windows / macOS / Linux 全平台可用', '100MB 端到端加密云同步'],
-    recommended: 0,
-    sortOrder: 0,
-  },
-  {
-    slug: 'pro_month',
-    name: '专业版（按月）',
-    subtitle: '按月灵活订阅，体验专业版全部效率能力',
-    price: 29,
-    periodLabel: '按月订阅',
-    durationDays: 30,
-    deviceLimit: 3,
-    storageMb: 1024,
-    devConnLimit: 20,
-    opsConnLimit: 20,
-    features: ['开发 / 运维各 20 个连接', '同时登录 3 台设备', '1GB 端到端加密云存储 · 3 条内网穿透', 'AI 助手、Docker 与压测增强'],
-    recommended: 1,
-    sortOrder: 1,
-  },
-  {
-    slug: 'pro_year',
-    name: '专业版（按年）',
-    subtitle: '面向重度开发者的完整效率方案',
-    price: 99,
-    periodLabel: '按年订阅',
-    durationDays: 365,
-    deviceLimit: 3,
-    storageMb: 1024,
-    devConnLimit: 20,
-    opsConnLimit: 20,
-    features: ['开发 / 运维各 20 个连接', '同时登录 3 台设备', '1GB 端到端加密云存储 · 3 条内网穿透', 'AI 助手、Docker 与压测增强'],
-    recommended: 1,
-    sortOrder: 2,
-  },
-  {
-    slug: 'pro_life',
-    name: '专业版（永久）',
-    subtitle: '一次买断，永久享受专业版全部权益',
-    price: 499,
-    periodLabel: '一次买断',
-    durationDays: null as number | null,
-    deviceLimit: 3,
-    storageMb: 1024,
-    devConnLimit: 20,
-    opsConnLimit: 20,
-    features: ['包含专业版全部权益', '一次付费永久使用，无需续费', '开发 / 运维各 20 个连接 · 3 条内网穿透', '同时登录 3 台设备 · 1GB 云空间'],
-    recommended: 1,
-    sortOrder: 3,
-  },
-  {
-    slug: 'ultra_month',
-    name: '旗舰版（按月）',
-    subtitle: '按月体验旗舰版高额度多端运维能力',
-    price: 49,
-    periodLabel: '按月订阅',
-    durationDays: 30,
-    deviceLimit: 6,
-    storageMb: 2048,
-    devConnLimit: 0,
-    opsConnLimit: 0,
-    features: ['包含专业版全部权益', '开发 / 运维连接不限', '同时登录 6 台设备', '2GB 端到端加密云存储 · 10 条穿透'],
-    recommended: 0,
-    sortOrder: 4,
-  },
-  {
-    slug: 'ultra_year',
-    name: '旗舰版（按年）',
-    subtitle: '面向高强度多端与海量服务器运维场景',
-    price: 499,
-    periodLabel: '按年订阅',
-    durationDays: 365,
-    deviceLimit: 6,
-    storageMb: 2048,
-    devConnLimit: 0,
-    opsConnLimit: 0,
-    features: ['包含专业版全部权益', '开发 / 运维连接不限', '同时登录 6 台设备', '2GB 端到端加密云存储 · 10 条穿透'],
-    recommended: 0,
-    sortOrder: 5,
-  },
-  {
-    slug: 'ultra_life',
-    name: '旗舰版（永久）',
-    subtitle: '一次买断，全平台顶配权益永久使用',
-    price: 1999,
-    periodLabel: '一次买断',
-    durationDays: null as number | null,
-    deviceLimit: 6,
-    storageMb: 2048,
-    devConnLimit: 0,
-    opsConnLimit: 0,
-    features: ['包含旗舰版全部权益', '一次付费永久使用，无需续费', '开发 / 运维连接不限 · 10 条穿透', '同时登录 6 台设备 · 2GB 云空间'],
-    recommended: 0,
-    sortOrder: 6,
-  },
-]
+// Compatibility values for clients that still read quotas. Zero means no edition cap.
+export const FREE_PLAN = {
+  slug: 'free',
+  name: 'Xboard Free',
+  subtitle: '无需登录即可使用本地功能',
+  price: 0,
+  periodLabel: '永久免费',
+  durationDays: null,
+  deviceLimit: 0,
+  storageMb: 0,
+  devConnLimit: 0,
+  opsConnLimit: 0,
+  features: ['开发与运维连接数量不限', '内网穿透数量不限', '支持自建后台同步'],
+  recommended: false,
+  sortOrder: 0,
+  status: 'active',
+  sellable: false,
+}
 
 export async function ensureMembership(pool: mysql.Pool) {
   await pool.query(`ALTER TABLE xb_users ADD COLUMN plan_slug VARCHAR(32) NOT NULL DEFAULT 'free'`).catch(() => undefined)
@@ -333,8 +212,8 @@ export async function ensureMembership(pool: mysql.Pool) {
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
   await pool.query(
     `INSERT IGNORE INTO xb_app_config (k, v) VALUES
-       ('guest_dev_conn_limit', '2'),
-       ('guest_ops_conn_limit', '2'),
+       ('guest_dev_conn_limit', '0'),
+       ('guest_ops_conn_limit', '0'),
        ('feishu_webhook_url', ''),
        ('feishu_notify_order', '1'),
        ('feishu_notify_register', '1')`,
@@ -344,109 +223,13 @@ export async function ensureMembership(pool: mysql.Pool) {
   await pool.query(`ALTER TABLE xb_orders ADD COLUMN pay_url TEXT`).catch(() => undefined)
   await pool.query(`ALTER TABLE xb_orders ADD COLUMN qrcode TEXT`).catch(() => undefined)
   await pool.query(`ALTER TABLE xb_orders ADD COLUMN query_token VARCHAR(64) DEFAULT ''`).catch(() => undefined)
-  const [[count]] = await pool.query<mysql.RowDataPacket[]>(`SELECT COUNT(*) AS n FROM xb_plans`)
-  if (!Number(count.n)) {
-    for (const plan of DEFAULT_PLANS) {
-      await pool.query(
-        `INSERT INTO xb_plans (slug, name, subtitle, price, period_label, duration_days, device_limit, storage_mb, dev_conn_limit, ops_conn_limit, features, recommended, status, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
-        [
-          plan.slug,
-          plan.name,
-          plan.subtitle,
-          plan.price,
-          plan.periodLabel,
-          plan.durationDays,
-          plan.deviceLimit,
-          plan.storageMb,
-          plan.devConnLimit,
-          plan.opsConnLimit,
-          JSON.stringify(plan.features),
-          plan.recommended,
-          plan.sortOrder,
-        ],
-      )
-    }
-  }
-  const [migrated] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT v FROM xb_app_config WHERE k = 'free_conn_limit_init' LIMIT 1`,
+  // Keep existing plan, account and order records intact when switching branches.
+  await pool.query(
+    `INSERT IGNORE INTO xb_plans
+       (slug, name, subtitle, price, period_label, duration_days, device_limit, storage_mb, dev_conn_limit, ops_conn_limit, features)
+     VALUES (?, ?, ?, 0, ?, NULL, 0, 0, 0, 0, ?)`,
+    [FREE_PLAN.slug, FREE_PLAN.name, FREE_PLAN.subtitle, FREE_PLAN.periodLabel, JSON.stringify(FREE_PLAN.features)],
   )
-  const [migratedV2] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT v FROM xb_app_config WHERE k = 'tier_v2_plans_init' LIMIT 1`,
-  )
-  if (!migratedV2.length) {
-    for (const plan of DEFAULT_PLANS) {
-      await pool.query(
-        `INSERT IGNORE INTO xb_plans (slug, name, subtitle, price, period_label, duration_days, device_limit, storage_mb, dev_conn_limit, ops_conn_limit, features, recommended, status, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
-        [
-          plan.slug,
-          plan.name,
-          plan.subtitle,
-          plan.price,
-          plan.periodLabel,
-          plan.durationDays,
-          plan.deviceLimit,
-          plan.storageMb,
-          plan.devConnLimit,
-          plan.opsConnLimit,
-          JSON.stringify(plan.features),
-          plan.recommended,
-          plan.sortOrder,
-        ],
-      )
-    }
-    await pool.query(`UPDATE xb_plans SET status = 'disabled' WHERE slug IN ('month', 'year', 'life')`)
-    await pool.query(`INSERT IGNORE INTO xb_app_config (k, v) VALUES ('tier_v2_plans_init', '1')`)
-  }
-  const [migratedV3] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT v FROM xb_app_config WHERE k = 'tier_v3_monthly_init' LIMIT 1`,
-  )
-  if (!migratedV3.length) {
-    for (const plan of DEFAULT_PLANS) {
-      await pool.query(
-        `INSERT IGNORE INTO xb_plans (slug, name, subtitle, price, period_label, duration_days, device_limit, storage_mb, dev_conn_limit, ops_conn_limit, features, recommended, status, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
-        [
-          plan.slug,
-          plan.name,
-          plan.subtitle,
-          plan.price,
-          plan.periodLabel,
-          plan.durationDays,
-          plan.deviceLimit,
-          plan.storageMb,
-          plan.devConnLimit,
-          plan.opsConnLimit,
-          JSON.stringify(plan.features),
-          plan.recommended,
-          plan.sortOrder,
-        ],
-      )
-    }
-    await pool.query(`UPDATE xb_plans SET dev_conn_limit = 5, ops_conn_limit = 5 WHERE slug = 'free'`)
-    await pool.query(`UPDATE xb_plans SET dev_conn_limit = 20, ops_conn_limit = 20 WHERE slug IN ('pro_month', 'pro_year', 'pro_life')`)
-    await pool.query(`UPDATE xb_plans SET dev_conn_limit = 0, ops_conn_limit = 0 WHERE slug IN ('ultra_month', 'ultra_year', 'ultra_life')`)
-    await pool.query(`INSERT IGNORE INTO xb_app_config (k, v) VALUES ('tier_v3_monthly_init', '1')`)
-  }
-  const [tierV4Flag] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT v FROM xb_app_config WHERE k = 'tier_v4_conn_limits_init' LIMIT 1`,
-  )
-  if (!tierV4Flag.length) {
-    await pool.query(`UPDATE xb_plans SET dev_conn_limit = 5, ops_conn_limit = 5 WHERE slug = 'free' AND dev_conn_limit = 3 AND ops_conn_limit = 3`)
-    await pool.query(`UPDATE xb_plans SET features = REPLACE(features, '各 3 个连接', '各 5 个连接') WHERE slug = 'free'`)
-    await pool.query(`UPDATE xb_plans SET dev_conn_limit = 20, ops_conn_limit = 20 WHERE slug IN ('pro_month', 'pro_year', 'pro_life') AND dev_conn_limit = 10 AND ops_conn_limit = 10`)
-    await pool.query(`UPDATE xb_plans SET features = REPLACE(features, '各 10 个连接', '各 20 个连接') WHERE slug IN ('pro_month', 'pro_year', 'pro_life')`)
-    await pool.query(`UPDATE xb_plans SET dev_conn_limit = 0, ops_conn_limit = 0 WHERE slug IN ('ultra_month', 'ultra_year', 'ultra_life') AND dev_conn_limit = 20 AND ops_conn_limit = 20`)
-    await pool.query(`UPDATE xb_plans SET features = REPLACE(features, '各 20 个连接', '连接不限') WHERE slug IN ('ultra_month', 'ultra_year', 'ultra_life')`)
-    await pool.query(`INSERT IGNORE INTO xb_app_config (k, v) VALUES ('tier_v4_conn_limits_init', '1')`)
-  }
-  for (const plan of DEFAULT_PLANS) {
-    await pool.query(
-      `UPDATE xb_plans SET features = ? WHERE slug = ? AND (features IS NULL OR TRIM(features) = '' OR TRIM(features) = '[]')`,
-      [JSON.stringify(plan.features), plan.slug],
-    )
-  }
 }
 
 async function createLicense(pool: mysql.Pool, planId: number, orderId: number | null) {
@@ -534,79 +317,12 @@ export async function routeMembership(
   query: URLSearchParams = new URLSearchParams(),
 ) {
   if (method === 'GET' && path === '/api/plans') {
-    const [rows] = await pool.query<mysql.RowDataPacket[]>(
-      `SELECT * FROM xb_plans WHERE status = 'active' ORDER BY sort_order ASC, id ASC`,
-    )
-    send(res, 200, { plans: rows.map(mapPlan) })
+    send(res, 200, { plans: [{ id: 0, ...FREE_PLAN }] })
     return true
   }
 
   if (method === 'POST' && path === '/api/orders') {
-    if (!checkRateLimit(`order:${extractClientIp(req.headers)}`, 10, 10 * 60 * 1000)) {
-      send(res, 429, { message: '下单过于频繁，请稍后再试' }, req)
-      return true
-    }
-    const body = await readBody(req)
-    const email = String(body.email || '').trim().toLowerCase()
-    if (!email.includes('@') || email.length < 6) {
-      send(res, 400, { message: '请填写有效邮箱，激活码会发到这个地址' })
-      return true
-    }
-    const payType = String(body.payType || '') as PayType
-    if (payType !== 'alipay' && payType !== 'wxpay') {
-      send(res, 400, { message: '请选择微信支付或支付宝' })
-      return true
-    }
-    const planId = Number(body.planId)
-    const [plans] = await pool.query<mysql.RowDataPacket[]>(
-      `SELECT * FROM xb_plans WHERE id = ? AND status = 'active' LIMIT 1`,
-      [planId],
-    )
-    const plan = plans[0]
-    if (!plan || Number(plan.price) <= 0) {
-      send(res, 400, { message: '套餐不存在或不可购买' })
-      return true
-    }
-    const no = orderNo()
-    const queryToken = randomBytes(16).toString('hex')
-    const ua = String(req.headers['user-agent'] || '')
-    const [result] = await pool.query<mysql.ResultSetHeader>(
-      `INSERT INTO xb_orders (order_no, plan_id, email, amount, status, note, pay_type, query_token)
-       VALUES (?, ?, ?, ?, 'pending', '官网购买', ?, ?)`,
-      [no, plan.id, email, Number(plan.price), payType, queryToken],
-    )
-    try {
-      const pay = await createPayment({
-        orderNo: no,
-        name: `Xboard ${String(plan.name)}`,
-        money: Number(plan.price),
-        type: payType,
-        clientIp: clientIpFrom(req),
-        device: deviceFromUa(ua),
-        origin: originFromReq(req),
-      })
-      await pool.query(
-        `UPDATE xb_orders SET trade_no = ?, pay_url = ?, qrcode = ? WHERE id = ?`,
-        [pay.tradeNo, pay.payurl || pay.urlscheme, pay.qrcode, result.insertId],
-      )
-      send(res, 200, {
-        orderNo: no,
-        queryToken,
-        status: 'pending',
-        email,
-        plan: mapPlan(plan),
-        payType,
-        payurl: pay.payurl,
-        qrcode: pay.qrcode,
-        urlscheme: pay.urlscheme,
-      })
-    } catch (error) {
-      await pool.query(`UPDATE xb_orders SET status = 'cancelled', note = ? WHERE id = ?`, [
-        error instanceof Error ? error.message.slice(0, 180) : '发起支付失败',
-        result.insertId,
-      ])
-      send(res, 400, { message: error instanceof Error ? error.message : '发起支付失败' })
-    }
+    send(res, 410, { message: 'Xboard Free 无需购买。' }, req)
     return true
   }
 
@@ -694,20 +410,8 @@ export async function routeMembership(
   if (!admin) return false
 
   if (path === '/api/admin/quota-config') {
-    if (method === 'GET') {
-      send(res, 200, await getGuestQuota(pool))
-      return true
-    }
-    if (method === 'PUT') {
-      const body = await readBody(req)
-      const saved = await setGuestQuota(
-        pool,
-        Number(body.guestDevConnLimit ?? 2),
-        Number(body.guestOpsConnLimit ?? 2),
-      )
-      send(res, 200, saved)
-      return true
-    }
+    send(res, method === 'GET' ? 200 : 405, { guestDevConnLimit: 0, guestOpsConnLimit: 0 })
+    return true
   }
 
   if (path === '/api/admin/plans') {

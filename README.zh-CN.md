@@ -1,4 +1,8 @@
-# Xboard
+# Xboard Free
+
+此分支的桌面端无需登录、付费或激活即可使用本地功能。开发连接、运维连接及内网穿透不设套餐数量上限。Windows 使用独立目录 `%LOCALAPPDATA%\x-board-free`，不会自动迁移原版连接。下方官网及下载链接属于原版。请使用本分支构建的 `Xboard Free` 安装包。
+
+正式包默认不连接原版后台。若要启用账号、连接同步、云笔记和公网隧道，请先[部署自己的服务](xboard-web/README.md)，再将用户环境变量 `XB_API_BASE` 设为后台根地址（例如 `https://board.example.com`，不加 `/api`），彻底退出并重启客户端。连接同步还需在各端设置相同的独立同步口令。隧道需要配置域名和服务商资源。外部服务的费用及资源限制仍由提供方决定。
 
 **面向 Windows 与 macOS 的桌面工作台，集数据库开发、服务器运维与 API 调试于一体。**
 
@@ -101,7 +105,8 @@ Tauri 会在 `http://localhost:1420` 启动 Vite 并打开桌面窗口。请使�
 | 命令 | 用途 |
 | --- | --- |
 | `npm run tauri dev` | 连接本地 API（`http://localhost:5174`）运行桌面应用。 |
-| `npm run tauri pro` | 连接线上 API（`https://xboard.com.cn`）运行开发构建。操作可能影响线上数据。 |
+| `npm run tauri pro` | 以邮箱验证码模式调试自建后台，默认地址为 `http://127.0.0.1:8080`。 |
+| `node scripts/free-regression.mjs` | 模拟保存连接，检查访客和登录用户都不受旧额度限制。 |
 | `npm run typecheck` | 检查 Vue 组件和 TypeScript。 |
 | `npm run build` | 将桌面前端构建到 `dist/`。 |
 | `node build.mjs --dry-run` | 预览打包命令，不修改文件，也不执行编译。 |

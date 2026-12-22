@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Xboard",
+  "productName": "Xboard Free",
+  "mainBinaryName": "x-board-free",
   "version": "2.3.2",
-  "identifier": "com.xboard.app",
+  "identifier": "com.xboard.free",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "Xboard",
+        "title": "Xboard Free",
         "width": 1280,
         "height": 800,
         "resizable": true

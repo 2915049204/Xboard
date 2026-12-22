@@ -639,7 +639,7 @@ pub async fn soft_restart(soft_id: String, version: Option<String>) -> Result<St
 #[cfg(windows)]
 pub(super) fn update_reg_path(hive_key: &str, soft_id: &str, prepend_dir: Option<&str>) -> Result<bool, String> {
     let existing = reg_read_env(hive_key, "Path").unwrap_or_default();
-    let app_marker = format!(r"\x-board\soft-services\apps\{soft_id}\").to_lowercase();
+    let app_marker = format!(r"\x-board-free\soft-services\apps\{soft_id}\").to_lowercase();
     let custom_root_marker = default_install_root()
         .join(soft_id)
         .to_string_lossy()

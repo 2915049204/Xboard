@@ -34,13 +34,6 @@ let timer: number | null = null
 const digitRefs = ref<HTMLInputElement[]>([])
 
 const initial = computed(() => (cloud.user?.nickname || cloud.user?.username || '?').slice(0, 1).toUpperCase())
-const vipTier = computed<'ultra' | 'pro' | 'free'>(() => {
-  if (!cloud.loggedIn) return 'free'
-  const s = cloud.plan
-  if (s === 'free') return 'free'
-  if (s.startsWith('ultra_') || s === 'life') return 'ultra'
-  return 'pro'
-})
 const verifyCode = computed(() => digits.value.join(''))
 const title = computed(() => {
   if (tab.value === 'register') return '注册 Xboard 账户'
@@ -62,45 +55,6 @@ function startCountdown(seconds = 40) {
     countdown.value -= 1
     if (countdown.value <= 0) clearTimer()
   }, 1000)
-}
-
-watch(
-  () => cloud.loginAsk,
-  (n, prev) => {
-    if (!n || n === prev || cloud.loggedIn) return
-    tab.value = 'login'
-    authOpen.value = true
-  },
-)
-
-watch(
-  () => cloud.upgradeAsk,
-  (n, prev) => {
-    if (!n || n === prev) return
-    if (cloud.loggedIn) {
-      centerOpen.value = true
-    } else {
-      tab.value = 'login'
-      authOpen.value = true
-    }
-  },
-)
-
-const quotaOpen = computed({
-  get: () => Boolean(cloud.quotaPrompt),
-  set: (v: boolean) => {
-    if (!v) cloud.closeQuotaPrompt()
-  },
-})
-
-function handleQuotaPrimary() {
-  cloud.closeQuotaPrompt()
-  if (cloud.loggedIn) {
-    centerOpen.value = true
-  } else {
-    tab.value = 'login'
-    authOpen.value = true
-  }
 }
 
 watch(tab, () => {
@@ -147,7 +101,7 @@ async function submit() {
       await cloud.login(name, pass)
       password.value = ''
       authOpen.value = false
-      message.success('登录成功，已同步连接')
+      message.success('登录成功')
     } catch (e) {
       message.error(String(e))
     }
@@ -266,7 +220,7 @@ async function logout() {
     type="button"
     class="account-btn"
     :class="{ on: cloud.loggedIn, compact }"
-    :title="cloud.loggedIn ? `${cloud.user?.username} · ${cloud.planName}` : '未登录'"
+    :title="cloud.loggedIn ? cloud.user?.username : '登录以同步数据，本地连接无需登录'"
     @click="openAccount"
   >
     <span v-if="cloud.loggedIn" class="avatar-wrap">
@@ -274,20 +228,12 @@ async function logout() {
         <img v-if="cloud.avatar" :src="cloud.avatar" alt="" class="avatar-img" />
         <template v-else>{{ initial }}</template>
       </span>
-      <span v-if="vipTier !== 'free'" class="dock-crown-dot" :class="vipTier">
-        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          <path d="M2.2 12.2h11.6l.9-7.1-3.3 2.6L8 3.2 4.6 7.7 1.3 5.1l.9 7.1z" />
-        </svg>
-      </span>
     </span>
     <span v-else class="avatar guest">
       <NIcon :size="18"><PersonOutline /></NIcon>
     </span>
     <span v-if="!compact" class="account-name">
       <span class="account-name-text">{{ cloud.loggedIn ? cloud.user?.nickname || cloud.user?.username : '未登录' }}</span>
-      <span v-if="vipTier !== 'free'" class="dock-vip-pill" :class="vipTier">
-        {{ vipTier === 'ultra' ? 'ULTRA' : 'PRO' }}
-      </span>
     </span>
   </button>
 
@@ -298,6 +244,7 @@ async function logout() {
         <NIcon :size="22"><FlashOutline /></NIcon>
       </div>
       <h2>{{ title }}</h2>
+      <p v-if="tab === 'login'" class="auth-hint">本地连接不限数量，无需登录。跨设备同步需配置自建后台。</p>
 
       <div class="auth-row">
         <label>邮箱</label>
@@ -379,54 +326,6 @@ async function logout() {
     </div>
   </NModal>
 
-  <NModal v-model:show="quotaOpen" :auto-focus="false" :trap-focus="false" :z-index="4350">
-    <div v-if="cloud.quotaPrompt" class="auth-card quota-card">
-      <button type="button" class="auth-close" @click="cloud.closeQuotaPrompt()">×</button>
-      <div class="auth-mark">
-        <NIcon :size="22"><FlashOutline /></NIcon>
-      </div>
-      <h2>
-        {{
-          cloud.quotaPrompt.category === 'dev'
-            ? '开发连接数已达上限'
-            : cloud.quotaPrompt.category === 'ops'
-              ? '运维连接数已达上限'
-              : '内网穿透隧道数已达上限'
-        }}
-      </h2>
-      <p class="quota-desc">
-        <template v-if="!cloud.loggedIn">
-          未登录状态下，{{
-            cloud.quotaPrompt.category === 'dev'
-              ? '开发（数据库 / Redis）连接'
-              : cloud.quotaPrompt.category === 'ops'
-                ? '运维（SSH / 隧道等）连接'
-                : '内网穿透隧道'
-          }}最多支持
-          <strong>{{ cloud.quotaPrompt.limit }}</strong> 个（当前已有 {{ cloud.quotaPrompt.current }} 个）。
-          登录账户即可解锁更多配额与云端同步。
-        </template>
-        <template v-else>
-          当前「{{ cloud.planName }}」的{{
-            cloud.quotaPrompt.category === 'dev'
-              ? '开发连接'
-              : cloud.quotaPrompt.category === 'ops'
-                ? '运维连接'
-                : '内网穿透隧道'
-          }}上限为
-          <strong>{{ cloud.quotaPrompt.limit }}</strong> 个（当前已有 {{ cloud.quotaPrompt.current }} 个）。
-          升级会员即可解锁更高配额。
-        </template>
-      </p>
-      <div class="quota-actions">
-        <NButton size="large" @click="cloud.closeQuotaPrompt()">知道了</NButton>
-        <NButton size="large" type="primary" @click="handleQuotaPrimary">
-          {{ cloud.loggedIn ? '升级会员' : '立即登录 / 注册' }}
-        </NButton>
-      </div>
-    </div>
-  </NModal>
-
   <AccountCenter v-model:show="centerOpen" @logout="logout" />
   <TermsModal v-model:show="termsOpen" />
 </template>
@@ -462,34 +361,6 @@ async function logout() {
   flex-shrink: 0;
 }
 
-.dock-crown-dot {
-  position: absolute;
-  right: -3px;
-  bottom: -2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1.5px solid var(--xb-surface, #fff);
-}
-
-.dock-crown-dot svg {
-  width: 8px;
-  height: 8px;
-}
-
-.dock-crown-dot.pro {
-  background: linear-gradient(135deg, #1f1b14, #3a2e16);
-  color: #f6d57a;
-}
-
-.dock-crown-dot.ultra {
-  background: linear-gradient(135deg, #4c1d95, #b45309);
-  color: #fef3c7;
-}
-
 .account-name {
   display: inline-flex;
   align-items: center;
@@ -501,43 +372,6 @@ async function logout() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.dock-vip-pill {
-  flex-shrink: 0;
-  padding: 1px 5px;
-  border-radius: 999px;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  line-height: 1.3;
-}
-
-.dock-vip-pill.pro {
-  background: #1f1b14;
-  color: #f6d57a;
-}
-
-.dock-vip-pill.ultra {
-  background: linear-gradient(135deg, #4c1d95, #b45309);
-  color: #fef3c7;
-}
-
-.quota-card {
-  text-align: center;
-}
-
-.quota-desc {
-  margin: 10px 0 22px;
-  font-size: 13.5px;
-  line-height: 1.65;
-  color: var(--xb-text-secondary, #666);
-}
-
-.quota-actions {
-  display: grid;
-  grid-template-columns: 1fr 1.4fr;
-  gap: 10px;
 }
 
 .avatar {
@@ -655,6 +489,13 @@ async function logout() {
   margin-top: 16px;
   font-size: 13px;
   color: var(--xb-text-secondary);
+}
+
+.auth-hint {
+  margin: 0 0 16px;
+  color: var(--xb-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .auth-terms {

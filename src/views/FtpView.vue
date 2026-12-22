@@ -48,7 +48,7 @@ import {
   type SshTransferProgress,
 } from '@/api'
 import type { FtpProfile, FtpTab } from '@/stores/sessions'
-import { isQuotaLimitError, useSessionsStore } from '@/stores/sessions'
+import { useSessionsStore } from '@/stores/sessions'
 import { normalizeRemotePath, parseTerminalCwd } from '@/utils/termCwd'
 import {
   addAppCommand,
@@ -550,7 +550,6 @@ async function saveProfile(profile: FtpProfile) {
     await sessions.saveProfileFromView('ftp', profile)
     if (!existed) activeProfileId.value = profile.id
   } catch (e) {
-    if (isQuotaLimitError(e)) return
     message.error(String(e))
   }
 }

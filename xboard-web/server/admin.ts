@@ -491,7 +491,7 @@ async function ensureSchema() {
             '2核4G · 30M带宽 · ¥199/年起',
             '',
             'https://img.alicdn.com/imgextra/i4/O1CN01dHfl4eWAWjE3FPXQ_!!2663254950-49-fleamarket.webp',
-            '专业版按年 99',
+            'Xboard Free',
             '首页横幅',
             '数据库、Redis、SSH 与 AI，一个软件就够了。',
             '/pricing',

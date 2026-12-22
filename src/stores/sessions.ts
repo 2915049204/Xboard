@@ -13,24 +13,6 @@ import { useCloudStore } from '@/stores/cloud'
 import type { DbEngine } from '@/utils/connectionKinds'
 import { mergeSshExtras, type SshExtras } from '@/utils/sshConfig'
 
-export class QuotaLimitError extends Error {
-  category: 'dev' | 'ops'
-  current: number
-  limit: number
-  constructor(category: 'dev' | 'ops', current: number, limit: number) {
-    const label = category === 'dev' ? '开发' : '运维'
-    super(`${label}连接数已达上限（${current}/${limit}）`)
-    this.name = 'QuotaLimitError'
-    this.category = category
-    this.current = current
-    this.limit = limit
-  }
-}
-
-export function isQuotaLimitError(err: unknown): err is QuotaLimitError {
-  return err instanceof QuotaLimitError || (err instanceof Error && err.name === 'QuotaLimitError')
-}
-
 export type SessionKind = 'ssh' | 'ssh-tunnel' | 'rdp' | 'telnet' | 'serial'
 
 export interface FtpProfile {
@@ -413,27 +395,7 @@ export const useSessionsStore = defineStore('sessions', () => {
     notifyCloud()
   }
 
-  function devConnectionCount() {
-    return mysqlProfiles.value.length + extraProfiles.value.length + redisProfiles.value.length
-  }
-
-  function opsConnectionCount() {
-    return ftpProfiles.value.length
-  }
-
-  function assertCanCreate(category: 'dev' | 'ops') {
-    const cloud = useCloudStore()
-    const limit = category === 'dev' ? cloud.effectiveDevLimit : cloud.effectiveOpsLimit
-    if (limit <= 0) return
-    const current = category === 'dev' ? devConnectionCount() : opsConnectionCount()
-    if (current >= limit) {
-      cloud.triggerQuotaLimit({ category, current, limit })
-      throw new QuotaLimitError(category, current, limit)
-    }
-  }
-
   async function addFtpProfile(partial?: Partial<FtpProfile>) {
-    assertCanCreate('ops')
     const profile: FtpProfile = {
       id: newId(),
       name: partial?.name ?? `\u670D\u52A1\u5668 ${ftpProfiles.value.length + 1}`,
@@ -448,7 +410,6 @@ export const useSessionsStore = defineStore('sessions', () => {
   }
 
   async function addMysqlProfile(partial?: Partial<MysqlProfile>) {
-    assertCanCreate('dev')
     const engine = partial?.engine ?? 'mysql'
     const profile: MysqlProfile = {
       id: newId(),
@@ -468,7 +429,6 @@ export const useSessionsStore = defineStore('sessions', () => {
   }
 
   async function addRedisProfile(partial?: Partial<RedisProfile>) {
-    assertCanCreate('dev')
     const profile: RedisProfile = {
       id: newId(),
       name: partial?.name ?? `Redis ${redisProfiles.value.length + 1}`,
@@ -495,7 +455,6 @@ export const useSessionsStore = defineStore('sessions', () => {
     if (idx >= 0) {
       extraProfiles.value[idx] = { ...profile }
     } else {
-      assertCanCreate('dev')
       extraProfiles.value.push(profile)
     }
     await persist(profile, profile.engine as ProfileType)
@@ -546,7 +505,6 @@ export const useSessionsStore = defineStore('sessions', () => {
     const exists = list.value.find((p) => p.id === profile.id)
     if (exists) await updateProfile(type, profile)
     else {
-      assertCanCreate(type === 'ftp' ? 'ops' : 'dev')
       list.value.push(profile as never)
       const persistType = type === 'ftp' ? 'ftp' : ((profile as MysqlProfile).engine ?? 'mysql')
       await persist(profile, persistType)
@@ -557,7 +515,6 @@ export const useSessionsStore = defineStore('sessions', () => {
     const exists = redisProfiles.value.find((p) => p.id === profile.id)
     if (exists) await updateRedisProfile(profile)
     else {
-      assertCanCreate('dev')
       redisProfiles.value.push(profile)
       await persist(profile, 'redis')
     }

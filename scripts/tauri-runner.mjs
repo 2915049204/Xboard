@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 
 const LOCAL_API_BASE = 'http://localhost:5174'
-const REMOTE_API_BASE = 'https://xboard.com.cn'
+const REMOTE_API_BASE = 'http://127.0.0.1:8080'
 
 const rawArgs = process.argv.slice(2)
 const [cmd, ...rest] = rawArgs

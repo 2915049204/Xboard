@@ -20,7 +20,7 @@ import { isMysqlFamily, isServerDraft, type ConnDraft } from '@/utils/connection
 import { mergeSshExtras } from '@/utils/sshConfig'
 import { api, type RedisCfg } from '@/api'
 import type { RedisProfile } from '@/stores/sessions'
-import { isQuotaLimitError, useSessionsStore } from '@/stores/sessions'
+import { useSessionsStore } from '@/stores/sessions'
 
 const message = useMessage()
 const sessions = useSessionsStore()
@@ -148,7 +148,6 @@ async function saveProfile(profile: RedisProfile) {
     await sessions.saveRedisProfileFromView(profile)
     if (!existed) activeProfileId.value = profile.id
   } catch (e) {
-    if (isQuotaLimitError(e)) return
     message.error(String(e))
   }
 }
@@ -214,7 +213,6 @@ async function saveWizard(draft: ConnDraft) {
     })
     message.success('已保存，可在「数据库」页连接')
   } catch (e) {
-    if (isQuotaLimitError(e)) return
     message.error(String(e))
   }
 }

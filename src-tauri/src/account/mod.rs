@@ -1,5 +1,4 @@
 pub mod auth;
-pub mod billing;
 pub mod client;
 pub mod cloud_misc;
 pub mod devices;

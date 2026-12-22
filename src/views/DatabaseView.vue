@@ -68,7 +68,7 @@ import { confirmAi } from '@/utils/confirmAi'
 import { extractSqlBlocks, isWriteSql, looksLikeSql } from '@/utils/extractSql'
 import { withTimeout } from '@/utils/timeout'
 import type { ExtraProfile, MysqlProfile, MysqlQueryTab, MysqlTab } from '@/stores/sessions'
-import { isQuotaLimitError, useSessionsStore } from '@/stores/sessions'
+import { useSessionsStore } from '@/stores/sessions'
 import {
   engineMeta,
   isMysqlFamily,
@@ -3191,7 +3191,6 @@ async function saveWizard(draft: ConnDraft) {
     }
     activeProfileId.value = draft.id
   } catch (e) {
-    if (isQuotaLimitError(e)) return
     message.error(String(e))
   }
 }

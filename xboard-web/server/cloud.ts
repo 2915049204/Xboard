@@ -1,8 +1,8 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import mysql from 'mysql2/promise'
 import { notifyFeishuUserRegister } from './feishu'
 import { sendVerifyCode } from './mail'
-import { getGuestQuota } from './membership'
+import { FREE_PLAN } from './membership'
 import { handlePublicSoftVersions } from './soft_versions'
 import {
   checkRateLimit,
@@ -123,28 +123,6 @@ function versionNewer(remote: string, local: string): boolean {
     if (x !== y) return x > y
   }
   return false
-}
-
-function parseFeatures(raw: unknown): string[] {
-  const trimmed = String(raw || '').trim()
-  if (!trimmed) return []
-  try {
-    const parsed = JSON.parse(trimmed)
-    if (Array.isArray(parsed)) return parsed.map((v) => String(v).trim()).filter(Boolean)
-  } catch {
-    /* fallback to lines */
-  }
-  return trimmed
-    .split('\n')
-    .map((v) => v.trim())
-    .filter(Boolean)
-}
-
-function normalizeLicense(raw: unknown): string {
-  return String(raw || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9-]/g, '')
 }
 
 export async function ensureCloudSchema(pool: mysql.Pool) {
@@ -301,44 +279,18 @@ async function touchSession(pool: mysql.Pool, token: string, deviceName?: string
     .catch(() => undefined)
 }
 
-async function buildCloudUser(
-  pool: mysql.Pool,
-  id: number,
-  username: string,
-  nickname: string | null,
-  token: string,
-) {
-  const [rows] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT
-       CASE
-         WHEN plan_expires_at IS NOT NULL AND plan_expires_at < NOW() THEN 'free'
-         WHEN IFNULL(plan_slug, '') = '' THEN 'free'
-         ELSE plan_slug
-       END AS slug,
-       DATE_FORMAT(plan_expires_at, '%Y-%m-%d %H:%i:%s') AS expires_at
-     FROM xb_users WHERE id = ? LIMIT 1`,
-    [id],
-  )
-  const slug = rows[0] && String(rows[0].slug || '').trim() ? String(rows[0].slug) : 'free'
-  const expiresAt = rows[0]?.expires_at ? String(rows[0].expires_at) : null
-  const [planRows] = await pool.query<mysql.RowDataPacket[]>(
-    `SELECT name, dev_conn_limit, ops_conn_limit, device_limit, storage_mb FROM xb_plans WHERE slug = ? LIMIT 1`,
-    [slug],
-  )
-  const planRow = planRows[0]
-  return {
-    id,
-    username,
-    nickname,
-    token,
-    plan_slug: slug,
-    plan_name: planRow?.name ? String(planRow.name) : '基础会员',
-    plan_expires_at: expiresAt,
-    dev_conn_limit: Math.max(0, Number(planRow?.dev_conn_limit ?? (slug === 'free' ? 5 : 0))),
-    ops_conn_limit: Math.max(0, Number(planRow?.ops_conn_limit ?? (slug === 'free' ? 5 : 0))),
-    device_limit: Math.max(1, Number(planRow?.device_limit ?? 1)),
-    storage_mb: Math.max(0, Number(planRow?.storage_mb ?? 100)),
-  }
+const freeAccess = {
+  plan_slug: FREE_PLAN.slug,
+  plan_name: FREE_PLAN.name,
+  plan_expires_at: null,
+  dev_conn_limit: FREE_PLAN.devConnLimit,
+  ops_conn_limit: FREE_PLAN.opsConnLimit,
+  device_limit: FREE_PLAN.deviceLimit,
+  storage_mb: FREE_PLAN.storageMb,
+}
+
+function buildCloudUser(id: number, username: string, nickname: string | null, token: string) {
+  return { id, username, nickname, token, ...freeAccess }
 }
 
 export async function routeCloud(
@@ -443,7 +395,7 @@ export async function routeCloud(
       send(res, 200, { token, user: { id: result.insertId, username: email, nickname: nick, token } }, req)
       return true
     }
-    const user = await buildCloudUser(pool, result.insertId, email, nick, token)
+    const user = buildCloudUser(result.insertId, email, nick, token)
     void notifyFeishuUserRegister(pool, {
       email,
       nickname: nick,
@@ -497,8 +449,7 @@ export async function routeCloud(
     )
     await recordLoginLog(pool, Number(row.id), 'login', String(body.deviceName || ''), String(body.platform || ''), ip)
     await pool.query(`UPDATE xb_users SET last_login_at = NOW() WHERE id = ?`, [row.id]).catch(() => undefined)
-    const user = await buildCloudUser(
-      pool,
+    const user = buildCloudUser(
       Number(row.id),
       String(row.username),
       row.nickname ? String(row.nickname) : null,
@@ -520,7 +471,7 @@ export async function routeCloud(
   if (method === 'GET' && path === '/api/cloud/auth/me') {
     const user = await requireUser(pool, req)
     await touchSession(pool, user.token, header(req, 'x-device-name'), header(req, 'x-device-platform'))
-    const payload = await buildCloudUser(pool, user.id, user.username, user.nickname, user.token)
+    const payload = buildCloudUser(user.id, user.username, user.nickname, user.token)
     send(res, 200, payload)
     return true
   }
@@ -680,148 +631,24 @@ export async function routeCloud(
   }
 
   if (method === 'GET' && path === '/api/cloud/quota') {
-    const guest = await getGuestQuota(pool)
-    const token = bearerToken(req)
-    if (token) {
-      try {
-        const user = await requireUser(pool, req)
-        const payload = await buildCloudUser(pool, user.id, user.username, user.nickname, token)
-        send(res, 200, {
-          logged_in: true,
-          tier: payload.plan_slug,
-          plan_name: payload.plan_name,
-          plan_expires_at: payload.plan_expires_at,
-          dev_conn_limit: payload.dev_conn_limit,
-          ops_conn_limit: payload.ops_conn_limit,
-          device_limit: payload.device_limit,
-          storage_mb: payload.storage_mb,
-          guest_dev_conn_limit: guest.guestDevConnLimit,
-          guest_ops_conn_limit: guest.guestOpsConnLimit,
-        }, req)
-        return true
-      } catch {
-        /* token 无效时按访客配额返回 */
-      }
-    }
+    const user = bearerToken(req) ? await requireUser(pool, req).catch(() => null) : null
     send(res, 200, {
-      logged_in: false,
-      tier: 'guest',
-      plan_name: '未登录访客',
-      plan_expires_at: null,
-      dev_conn_limit: guest.guestDevConnLimit,
-      ops_conn_limit: guest.guestOpsConnLimit,
-      device_limit: 1,
-      storage_mb: 0,
-      guest_dev_conn_limit: guest.guestDevConnLimit,
-      guest_ops_conn_limit: guest.guestOpsConnLimit,
+      ...freeAccess,
+      logged_in: Boolean(user),
+      tier: user ? FREE_PLAN.slug : 'guest',
+      guest_dev_conn_limit: 0,
+      guest_ops_conn_limit: 0,
     }, req)
     return true
   }
 
   if (method === 'GET' && path === '/api/cloud/plans') {
-    const [rows] = await pool.query<mysql.RowDataPacket[]>(
-      `SELECT id, slug, name, subtitle, price, period_label, duration_days, device_limit, storage_mb, dev_conn_limit, ops_conn_limit, features, recommended
-       FROM xb_plans WHERE TRIM(status) = 'active' AND price > 0
-       ORDER BY sort_order ASC, id ASC`,
-    )
-    send(
-      res,
-      200,
-      rows.map((row) => {
-        const dur = Number(row.duration_days || 0)
-        return {
-          id: Number(row.id),
-          slug: String(row.slug || ''),
-          name: String(row.name || ''),
-          subtitle: String(row.subtitle || ''),
-          price: Number(row.price || 0),
-          period_label: String(row.period_label || ''),
-          duration_days: dur <= 0 ? null : dur,
-          device_limit: Number(row.device_limit || 1),
-          storage_mb: Math.max(0, Number(row.storage_mb || 0)),
-          dev_conn_limit: Math.max(0, Number(row.dev_conn_limit || 0)),
-          ops_conn_limit: Math.max(0, Number(row.ops_conn_limit || 0)),
-          features: parseFeatures(row.features),
-          recommended: Number(row.recommended || 0) === 1,
-        }
-      }),
-    )
+    send(res, 200, [], req)
     return true
   }
 
   if (method === 'POST' && path === '/api/cloud/redeem') {
-    const user = await requireUser(pool, req)
-    const body = await readBody(req)
-    const code = normalizeLicense(body.code)
-    if (code.length < 8) {
-      send(res, 400, { message: '请输入有效激活码' })
-      return true
-    }
-    const conn = await pool.getConnection()
-    try {
-      await conn.beginTransaction()
-      const [rows] = await conn.query<mysql.RowDataPacket[]>(
-        `SELECT l.id, l.status, l.order_id, l.duration_days AS license_duration_days,
-                p.slug, p.duration_days AS plan_duration_days
-         FROM xb_licenses l
-         JOIN xb_plans p ON p.id = l.plan_id
-         WHERE l.code = ?
-         LIMIT 1 FOR UPDATE`,
-        [code],
-      )
-      const row = rows[0]
-      if (!row) {
-        await conn.rollback()
-        send(res, 404, { message: '激活码不存在' })
-        return true
-      }
-      if (String(row.status) !== 'unused') {
-        await conn.rollback()
-        send(res, 400, { message: '激活码已使用或已失效' })
-        return true
-      }
-      const slug = String(row.slug || '')
-      if (slug === 'free' || !slug) {
-        await conn.rollback()
-        send(res, 400, { message: '该激活码无法兑换' })
-        return true
-      }
-      await conn.query(
-        `UPDATE xb_licenses SET status = 'used', used_user_id = ?, used_at = NOW() WHERE id = ?`,
-        [user.id, row.id],
-      )
-      if (Number(row.order_id || 0) > 0) {
-        await conn.query(`UPDATE xb_orders SET user_id = ? WHERE id = ?`, [user.id, row.order_id]).catch(() => undefined)
-      }
-      const duration =
-        row.license_duration_days != null
-          ? Number(row.license_duration_days)
-          : row.plan_duration_days == null
-            ? 0
-            : Number(row.plan_duration_days)
-      if (duration > 0) {
-        await conn.query(
-          `UPDATE xb_users
-           SET plan_slug = ?,
-               plan_expires_at = DATE_ADD(
-                 IF(plan_slug = ? AND plan_expires_at IS NOT NULL AND plan_expires_at > NOW(), plan_expires_at, NOW()),
-                 INTERVAL ? DAY
-               )
-           WHERE id = ?`,
-          [slug, slug, duration, user.id],
-        )
-      } else {
-        await conn.query(`UPDATE xb_users SET plan_slug = ?, plan_expires_at = NULL WHERE id = ?`, [slug, user.id])
-      }
-      await conn.commit()
-    } catch (err) {
-      await conn.rollback()
-      throw err
-    } finally {
-      conn.release()
-    }
-    const payload = await buildCloudUser(pool, user.id, user.username, user.nickname, user.token)
-    send(res, 200, payload)
+    send(res, 410, { message: 'Xboard Free 无需激活，兑换码未使用。' }, req)
     return true
   }
 

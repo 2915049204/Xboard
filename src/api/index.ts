@@ -1187,42 +1187,6 @@ export interface CloudUser {
   username: string
   nickname?: string | null
   token: string
-  plan_slug?: string
-  plan_name?: string
-  plan_expires_at?: string | null
-  dev_conn_limit?: number
-  ops_conn_limit?: number
-  device_limit?: number
-  storage_mb?: number
-}
-
-export interface CloudQuota {
-  logged_in: boolean
-  tier: string
-  plan_name: string
-  plan_expires_at?: string | null
-  dev_conn_limit: number
-  ops_conn_limit: number
-  device_limit: number
-  storage_mb: number
-  guest_dev_conn_limit: number
-  guest_ops_conn_limit: number
-}
-
-export interface CloudPlan {
-  id: number
-  slug: string
-  name: string
-  subtitle: string
-  price: number
-  period_label: string
-  duration_days?: number | null
-  device_limit: number
-  storage_mb?: number
-  dev_conn_limit?: number
-  ops_conn_limit?: number
-  features: string[]
-  recommended: boolean
 }
 
 export function cloudSendCode(email: string, purpose: 'register' | 'reset'): Promise<void> {
@@ -1259,14 +1223,6 @@ export function cloudMe(token: string): Promise<CloudUser> {
   return invoke('cloud_me', { token })
 }
 
-export function cloudListPlans(): Promise<CloudPlan[]> {
-  return invoke('cloud_list_plans')
-}
-
-export function cloudGetQuota(token?: string | null): Promise<CloudQuota> {
-  return invoke('cloud_get_quota', { token: token || null })
-}
-
 export interface CloudDevice {
   id: string
   name: string
@@ -1297,29 +1253,6 @@ export interface CloudLoginLog {
 
 export function cloudListLoginLogs(token: string, limit?: number): Promise<CloudLoginLog[]> {
   return invoke('cloud_list_login_logs', { token, limit })
-}
-
-export interface CloudPayOrder {
-  orderNo: string
-  queryToken: string
-  status: string
-  email: string
-  payType: 'wxpay' | 'alipay' | string
-  payurl: string
-  qrcode: string
-  urlscheme: string
-}
-
-export interface CloudPayOrderStatus {
-  orderNo: string
-  status: string
-  email: string
-  planName: string
-  amount: number
-  payType: string
-  payurl: string
-  qrcode: string
-  licenseCode: string
 }
 
 export interface WeChatInfo {
@@ -1574,18 +1507,6 @@ export function listenSoftInstallProgress(
   handler: (payload: SoftInstallProgress) => void,
 ): Promise<UnlistenFn> {
   return listen<SoftInstallProgress>('soft-install-progress', (event) => handler(event.payload))
-}
-
-export function cloudRedeem(token: string, code: string): Promise<CloudUser> {
-  return invoke('cloud_redeem', { token, code })
-}
-
-export function cloudOrderCreate(planId: number, email: string, payType: 'wxpay' | 'alipay'): Promise<CloudPayOrder> {
-  return invoke('cloud_order_create', { planId, email, payType })
-}
-
-export function cloudOrderStatus(orderNo: string, queryToken: string): Promise<CloudPayOrderStatus> {
-  return invoke('cloud_order_status', { orderNo, queryToken })
 }
 
 export function syncProfiles(token: string, owner: string, passphrase?: string): Promise<number> {

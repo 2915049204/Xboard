@@ -3,15 +3,12 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import {
   cloudChangePassword,
   cloudDeleteAccount,
-  cloudGetQuota,
   cloudListDevices,
   cloudListLoginLogs,
-  cloudListPlans,
   cloudRevokeDevice,
   cloudLogin,
   cloudLogout,
   cloudMe,
-  cloudRedeem,
   cloudRegister,
   cloudResetPassword,
   cloudSendCode,
@@ -21,8 +18,6 @@ import {
   vaultSet,
   type CloudDevice,
   type CloudLoginLog,
-  type CloudPlan,
-  type CloudQuota,
   type CloudUser,
   type RegistrationProof,
 } from '@/api'
@@ -30,70 +25,16 @@ import { useSessionsStore } from '@/stores/sessions'
 
 const TOKEN_KEY = 'xb-cloud-token'
 const MODE_KEY = 'xb-data-mode'
-const GUEST_QUOTA_KEY = 'xb-cloud-quota-guest'
-
-export type MemberPlan = string
-
-export interface QuotaPromptState {
-  category: 'dev' | 'ops' | 'tunnel'
-  current: number
-  limit: number
-}
-
-function readCachedGuestQuota(): { dev: number; ops: number } {
-  try {
-    const raw = localStorage.getItem(GUEST_QUOTA_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as { dev?: number; ops?: number }
-      const dev = Number(parsed.dev)
-      const ops = Number(parsed.ops)
-      if (Number.isFinite(dev) && dev >= 0 && Number.isFinite(ops) && ops >= 0) {
-        return { dev: Math.floor(dev), ops: Math.floor(ops) }
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return { dev: 2, ops: 2 }
-}
-
-function writeCachedGuestQuota(dev: number, ops: number) {
-  try {
-    localStorage.setItem(
-      GUEST_QUOTA_KEY,
-      JSON.stringify({ dev: Math.max(0, Math.floor(dev)), ops: Math.max(0, Math.floor(ops)) }),
-    )
-  } catch {
-    /* ignore */
-  }
-}
 
 export const useCloudStore = defineStore('cloud', () => {
   const user = ref<CloudUser | null>(null)
   const busy = ref(false)
   const syncedAt = ref<number | null>(null)
-  const catalog = ref<CloudPlan[]>([])
   const devices = ref<CloudDevice[]>([])
   const loginLogs = ref<CloudLoginLog[]>([])
   const loginLogsLoading = ref(false)
   const dataMode = ref<'offline' | 'cloud'>('offline')
   const avatar = ref('')
-  const loginAsk = ref(0)
-  const upgradeAsk = ref(0)
-  const quotaPrompt = ref<QuotaPromptState | null>(null)
-  const cachedGuest = readCachedGuestQuota()
-  const quota = ref<CloudQuota>({
-    logged_in: false,
-    tier: 'guest',
-    plan_name: '未登录访客',
-    plan_expires_at: null,
-    dev_conn_limit: cachedGuest.dev,
-    ops_conn_limit: cachedGuest.ops,
-    device_limit: 1,
-    storage_mb: 0,
-    guest_dev_conn_limit: cachedGuest.dev,
-    guest_ops_conn_limit: cachedGuest.ops,
-  })
   let busyDepth = 0
 
   function avatarKey(id?: number) {
@@ -118,10 +59,6 @@ export const useCloudStore = defineStore('cloud', () => {
     { immediate: true },
   )
 
-  const plan = computed<MemberPlan>(() => user.value?.plan_slug || 'free')
-  const planName = computed(() => user.value?.plan_name || (plan.value === 'free' ? '基础会员' : plan.value))
-  const planExpiresAt = computed(() => user.value?.plan_expires_at || null)
-
   async function withBusy<T>(fn: () => Promise<T>) {
     busyDepth += 1
     busy.value = true
@@ -138,77 +75,14 @@ export const useCloudStore = defineStore('cloud', () => {
 
   const loggedIn = computed(() => Boolean(user.value?.token))
 
-  function fallbackPlanConnLimit(slug: string) {
-    if (slug === 'free') return 3
-    if (slug.startsWith('ultra_') || slug === 'life') return 20
-    return 10
-  }
-
-  const effectiveDevLimit = computed(() => {
-    if (!loggedIn.value) return Math.max(0, quota.value.guest_dev_conn_limit)
-    if (typeof user.value?.dev_conn_limit === 'number') return Math.max(0, user.value.dev_conn_limit)
-    if (quota.value.logged_in) return Math.max(0, quota.value.dev_conn_limit)
-    return fallbackPlanConnLimit(plan.value)
-  })
-
-  const effectiveOpsLimit = computed(() => {
-    if (!loggedIn.value) return Math.max(0, quota.value.guest_ops_conn_limit)
-    if (typeof user.value?.ops_conn_limit === 'number') return Math.max(0, user.value.ops_conn_limit)
-    if (quota.value.logged_in) return Math.max(0, quota.value.ops_conn_limit)
-    return fallbackPlanConnLimit(plan.value)
-  })
-
-  const effectiveTunnelLimit = computed(() => {
-    if (!loggedIn.value) return 1
-    const slug = plan.value
-    if (slug === 'free') return 1
-    if (slug.startsWith('ultra_') || slug === 'life') return 10
-    return 3
-  })
-
-  function askLogin() {
-    loginAsk.value += 1
-  }
-
-  function askUpgrade() {
-    if (!loggedIn.value) {
-      askLogin()
-      return
-    }
-    upgradeAsk.value += 1
-  }
-
-  function triggerQuotaLimit(state: QuotaPromptState) {
-    quotaPrompt.value = state
-  }
-
-  function closeQuotaPrompt() {
-    quotaPrompt.value = null
-  }
-
-  async function loadQuota() {
-    try {
-      const next = await cloudGetQuota(user.value?.token || null)
-      quota.value = next
-      writeCachedGuestQuota(next.guest_dev_conn_limit, next.guest_ops_conn_limit)
-      return next
-    } catch {
-      return quota.value
-    }
-  }
-
   async function refreshUser() {
     const token = user.value?.token
-    if (!token) {
-      await loadQuota()
-      return null
-    }
+    if (!token) return null
     try {
       const latest = await cloudMe(token)
       if (user.value?.token !== token) return user.value
       user.value = latest
       persistToken(latest.token)
-      await loadQuota()
       return latest
     } catch {
       return user.value
@@ -290,10 +164,7 @@ export const useCloudStore = defineStore('cloud', () => {
         }
       }
     }
-    if (!token) {
-      void loadQuota()
-      return
-    }
+    if (!token) return
     try {
       const restored = await cloudMe(token)
       if (generation !== authGeneration) return
@@ -301,7 +172,6 @@ export const useCloudStore = defineStore('cloud', () => {
       persistToken(user.value.token)
       loadDataMode(user.value.id)
       await bindSessions(String(user.value.id))
-      void loadQuota()
       if (dataMode.value === 'cloud') void syncAll().catch(() => {})
     } catch (error) {
       if (generation !== authGeneration) return
@@ -312,7 +182,6 @@ export const useCloudStore = defineStore('cloud', () => {
       user.value = null
       persistToken(null)
       await bindSessions(null)
-      void loadQuota()
     }
   }
 
@@ -330,7 +199,6 @@ export const useCloudStore = defineStore('cloud', () => {
       persistToken(user.value.token)
       loadDataMode(user.value.id)
       await bindSessions(String(user.value.id))
-      void loadQuota()
       if (dataMode.value === 'cloud') void syncAll().catch(() => {})
     })
   }
@@ -341,7 +209,6 @@ export const useCloudStore = defineStore('cloud', () => {
       persistToken(user.value.token)
       loadDataMode(user.value.id)
       await bindSessions(String(user.value.id))
-      void loadQuota()
       if (dataMode.value === 'cloud') void syncAll().catch(() => {})
     })
   }
@@ -351,7 +218,6 @@ export const useCloudStore = defineStore('cloud', () => {
     user.value = null
     persistToken(null)
     await bindSessions(null)
-    void loadQuota()
     if (token) {
       try {
         await cloudLogout(token)
@@ -403,15 +269,6 @@ export const useCloudStore = defineStore('cloud', () => {
     return false
   }
 
-  async function loadPlans() {
-    try {
-      catalog.value = await cloudListPlans()
-    } catch {
-      catalog.value = []
-    }
-    return catalog.value
-  }
-
   async function changePassword(password: string) {
     const token = user.value?.token
     if (!token) throw new Error('请先登录')
@@ -425,17 +282,6 @@ export const useCloudStore = defineStore('cloud', () => {
     user.value = null
     persistToken(null)
     await bindSessions(null)
-  }
-
-  async function redeem(code: string) {
-    const token = user.value?.token
-    if (!token) throw new Error('请先登录')
-    return withBusy(async () => {
-      user.value = await cloudRedeem(token, code)
-      persistToken(user.value.token)
-      void loadQuota()
-      return user.value
-    })
   }
 
   const syncStatus = ref('')
@@ -463,24 +309,8 @@ export const useCloudStore = defineStore('cloud', () => {
     user,
     busy,
     loggedIn,
-    loginAsk,
-    askLogin,
-    upgradeAsk,
-    askUpgrade,
-    quota,
-    effectiveDevLimit,
-    effectiveOpsLimit,
-    effectiveTunnelLimit,
-    quotaPrompt,
-    triggerQuotaLimit,
-    closeQuotaPrompt,
-    loadQuota,
     refreshUser,
     syncedAt,
-    plan,
-    planName,
-    planExpiresAt,
-    catalog,
     devices,
     loginLogs,
     loginLogsLoading,
@@ -494,13 +324,11 @@ export const useCloudStore = defineStore('cloud', () => {
     register,
     login,
     logout,
-    loadPlans,
     loadDevices,
     loadLoginLogs,
     revokeDevice,
     changePassword,
     deleteAccount,
-    redeem,
     syncStatus,
     syncAll,
   }

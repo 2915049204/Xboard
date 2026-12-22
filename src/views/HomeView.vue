@@ -13,7 +13,7 @@ import HomeAssistant from '@/components/HomeAssistant.vue'
 import DbEngineIcon from '@/components/DbEngineIcon.vue'
 import { menuIcon } from '@/components/icons/lucideIcons'
 import type { AiChipItem, AiDomain } from '@/components/SqlAiChat.vue'
-import { isQuotaLimitError, useSessionsStore } from '@/stores/sessions'
+import { useSessionsStore } from '@/stores/sessions'
 import { engineMeta, isMysqlFamily, isServerDraft, systemDatabaseNames, type ConnDraft, type DbEngine, type ServerKind } from '@/utils/connectionKinds'
 import { mergeSshExtras, sshTagIconStyle } from '@/utils/sshConfig'
 
@@ -903,7 +903,6 @@ async function saveWizard(draft: ConnDraft) {
     wizardEditing.value = null
     message.success('已保存连接')
   } catch (e) {
-    if (isQuotaLimitError(e)) return
     message.error(String(e))
   }
 }

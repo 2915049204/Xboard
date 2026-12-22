@@ -18,7 +18,6 @@ import {
   useMessage,
 } from 'naive-ui'
 import { api, type PublicTunnel, type TunnelDomainOption, type TunnelStats } from '@/api'
-import { useCloudStore } from '@/stores/cloud'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -152,16 +151,6 @@ async function loadPublicTunnels() {
 }
 
 async function openCreate() {
-  const cloud = useCloudStore()
-  const limit = cloud.effectiveTunnelLimit
-  if (limit > 0 && publicTunnels.value.length >= limit) {
-    cloud.triggerQuotaLimit({
-      category: 'tunnel',
-      current: publicTunnels.value.length,
-      limit,
-    })
-    return
-  }
   if (!domains.value.length) {
     await loadDomains()
   }

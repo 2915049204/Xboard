@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   CameraOutline,
   CheckmarkCircle,
@@ -8,42 +8,27 @@ import {
   CloseOutline,
   CloudOutline,
   DesktopOutline,
-  DiamondOutline,
-  FlaskOutline,
-  GitNetworkOutline,
   KeyOutline,
   LogoApple,
   LogoTux,
   LogoWindows,
   LogOutOutline,
-  OpenOutline,
   PhonePortraitOutline,
   RefreshOutline,
-  RibbonOutline,
-  ServerOutline,
   SettingsOutline,
-  ShieldOutline,
-  SparklesOutline,
-  SyncOutline,
   TimeOutline,
   TrashOutline,
 } from '@vicons/ionicons5'
-import { NButton, NIcon, NInput, NModal, NQrCode, NSpin, useMessage } from 'naive-ui'
-import { open } from '@tauri-apps/plugin-shell'
+import { NButton, NIcon, NInput, NModal, useMessage } from 'naive-ui'
 import {
   cloudNotesPull,
-  cloudOrderCreate,
-  cloudOrderStatus,
   cloudUploadImage,
   type CloudDevice,
   type CloudNote,
-  type CloudPayOrder,
-  type CloudPlan,
 } from '@/api'
 import { useCloudStore } from '@/stores/cloud'
 import { useSessionsStore } from '@/stores/sessions'
 import { useSettingsStore } from '@/stores/settings'
-import TermsModal from '@/components/TermsModal.vue'
 
 const props = defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [boolean]; logout: [] }>()
@@ -55,19 +40,7 @@ const message = useMessage()
 const noteBytes = ref(0)
 const imageBytes = ref(0)
 const configBytes = ref(0)
-const nav = ref<'vip' | 'data' | 'devices' | 'logs' | 'settings'>('vip')
-const payOpen = ref(false)
-const paySlug = ref('')
-const payMethod = ref<'wxpay' | 'alipay'>('wxpay')
-const payOrder = ref<CloudPayOrder | null>(null)
-const payLoading = ref(false)
-const payError = ref('')
-const paySuccess = ref(false)
-let payPollTimer = 0
-let payReqSeq = 0
-const redeemOpen = ref(false)
-const license = ref('')
-const redeemBusy = ref(false)
+const nav = ref<'data' | 'devices' | 'logs' | 'settings'>('data')
 const pwdOpen = ref(false)
 const pwd = ref('')
 const pwd2 = ref('')
@@ -78,7 +51,6 @@ const kickTarget = ref<CloudDevice | null>(null)
 const kickBusy = ref(false)
 const modeTarget = ref<'offline' | 'cloud' | null>(null)
 const logoutOpen = ref(false)
-const termsOpen = ref(false)
 const avatarInput = ref<HTMLInputElement | null>(null)
 const avatarBusy = ref(false)
 
@@ -154,248 +126,12 @@ async function onPickAvatar(event: Event) {
 const email = computed(() => cloud.user?.username || '')
 const nick = computed(() => cloud.user?.nickname || email.value.split('@')[0] || '用户')
 const initial = computed(() => nick.value.slice(0, 1).toUpperCase())
-const plan = computed(() => cloud.plan)
-const isVip = computed(() => plan.value !== 'free')
-const vipTier = computed<'ultra' | 'pro' | 'free'>(() => {
-  const s = plan.value
-  if (s === 'free') return 'free'
-  if (s.startsWith('ultra_') || s === 'life') return 'ultra'
-  return 'pro'
-})
-const vipBadgeText = computed(() => (vipTier.value === 'ultra' ? 'ULTRA' : vipTier.value === 'pro' ? 'PRO' : 'FREE'))
-
-const fallbackPlans: CloudPlan[] = [
-  { id: 0, slug: 'free', name: '免费版', subtitle: '满足个人日常开发与运维核心需求', price: 0, period_label: '永久免费', device_limit: 1, storage_mb: 100, dev_conn_limit: 5, ops_conn_limit: 5, features: [], recommended: false },
-  { id: 0, slug: 'pro_month', name: '专业版（按月）', subtitle: '', price: 29, period_label: '按月订阅', duration_days: 30, device_limit: 3, storage_mb: 1024, dev_conn_limit: 20, ops_conn_limit: 20, features: [], recommended: true },
-  { id: 0, slug: 'pro_year', name: '专业版（按年）', subtitle: '', price: 99, period_label: '按年订阅', duration_days: 365, device_limit: 3, storage_mb: 1024, dev_conn_limit: 20, ops_conn_limit: 20, features: [], recommended: true },
-  { id: 0, slug: 'pro_life', name: '专业版（永久）', subtitle: '', price: 499, period_label: '一次买断', duration_days: null, device_limit: 3, storage_mb: 1024, dev_conn_limit: 20, ops_conn_limit: 20, features: [], recommended: true },
-  { id: 0, slug: 'ultra_month', name: '旗舰版（按月）', subtitle: '', price: 49, period_label: '按月订阅', duration_days: 30, device_limit: 6, storage_mb: 2048, dev_conn_limit: 0, ops_conn_limit: 0, features: [], recommended: false },
-  { id: 0, slug: 'ultra_year', name: '旗舰版（按年）', subtitle: '', price: 499, period_label: '按年订阅', duration_days: 365, device_limit: 6, storage_mb: 2048, dev_conn_limit: 0, ops_conn_limit: 0, features: [], recommended: false },
-  { id: 0, slug: 'ultra_life', name: '旗舰版（永久）', subtitle: '', price: 1999, period_label: '一次买断', duration_days: null, device_limit: 6, storage_mb: 2048, dev_conn_limit: 0, ops_conn_limit: 0, features: [], recommended: false },
-]
-
-const plans = computed(() => (cloud.catalog.length ? cloud.catalog : fallbackPlans))
-
-const proBilling = ref<'month' | 'year' | 'life'>('year')
-const ultraBilling = ref<'month' | 'year' | 'life'>('year')
-
-function findPlan(slug: string, fallbackSlug?: string): CloudPlan {
-  const fromCatalog = plans.value.find((p) => p.slug === slug)
-    || (fallbackSlug ? plans.value.find((p) => p.slug === fallbackSlug) : undefined)
-  if (fromCatalog) return fromCatalog
-  return fallbackPlans.find((p) => p.slug === slug) || fallbackPlans[0]
-}
-
-const tierCards = computed(() => {
-  const freePlan = findPlan('free')
-  const proPlan =
-    proBilling.value === 'month'
-      ? findPlan('pro_month', 'month')
-      : proBilling.value === 'year'
-        ? findPlan('pro_year', 'year')
-        : findPlan('pro_life', 'life')
-  const ultraPlan =
-    ultraBilling.value === 'month'
-      ? findPlan('ultra_month')
-      : ultraBilling.value === 'year'
-        ? findPlan('ultra_year')
-        : findPlan('ultra_life')
-  return [
-    { key: 'free' as const, en: 'Free', label: '免费版', plan: freePlan, recommended: false, hasToggle: false },
-    { key: 'pro' as const, en: 'Pro', label: '专业版', plan: proPlan, recommended: true, hasToggle: true },
-    { key: 'ultra' as const, en: 'Ultra', label: '旗舰版', plan: ultraPlan, recommended: false, hasToggle: true },
-  ]
-})
-
-const selectedPlan = computed(
-  () => plans.value.find((item) => item.slug === paySlug.value)
-    || tierCards.value.find((t) => t.plan.slug === paySlug.value)?.plan
-    || tierCards.value[1].plan,
-)
-
-function selectTier(tierKey: 'free' | 'pro' | 'ultra') {
-  const card = tierCards.value.find((t) => t.key === tierKey)
-  if (card) paySlug.value = card.plan.slug
-}
-
-function setTierBilling(tierKey: 'pro' | 'ultra', mode: 'month' | 'year' | 'life') {
-  if (tierKey === 'pro') {
-    proBilling.value = mode
-    paySlug.value =
-      mode === 'month'
-        ? findPlan('pro_month', 'month').slug
-        : mode === 'year'
-          ? findPlan('pro_year', 'year').slug
-          : findPlan('pro_life', 'life').slug
-  } else {
-    ultraBilling.value = mode
-    paySlug.value =
-      mode === 'month'
-        ? findPlan('ultra_month').slug
-        : mode === 'year'
-          ? findPlan('ultra_year').slug
-          : findPlan('ultra_life').slug
-  }
-}
-
 const devUsedCount = computed(
   () => sessions.mysqlProfiles.length + sessions.extraProfiles.length + sessions.redisProfiles.length,
 )
 const opsUsedCount = computed(() => sessions.ftpProfiles.length)
 
-function formatConnShort(dev?: number, ops?: number) {
-  const d = Math.max(0, Number(dev ?? 0))
-  const o = Math.max(0, Number(ops ?? 0))
-  if (d === 0 && o === 0) return '连接不限'
-  if (d === o) return `开发/运维各${d}个`
-  const dText = d === 0 ? '不限' : `${d}`
-  const oText = o === 0 ? '不限' : `${o}`
-  return `开发${dText}/运维${oText}`
-}
-
-function formatConnDetail(dev?: number, ops?: number) {
-  const d = Math.max(0, Number(dev ?? 0))
-  const o = Math.max(0, Number(ops ?? 0))
-  if (d === 0 && o === 0) return '开发（数据库/Redis）与运维（SSH/隧道）连接数量无限制'
-  const dText = d === 0 ? '不限' : `${d} 个`
-  const oText = o === 0 ? '不限' : `${o} 个`
-  return `开发连接上限 ${dText}，运维连接上限 ${oText}`
-}
-
-function formatStorageShort(mb?: number, slug?: string) {
-  const raw = Number(mb ?? 0)
-  const effective = raw > 0 ? raw : slug === 'life' ? 2048 : slug === 'free' ? 100 : 1024
-  if (effective >= 1024) {
-    const gb = effective / 1024
-    return `${Number.isInteger(gb) ? gb : gb.toFixed(1)}G空间`
-  }
-  return `${effective}MB空间`
-}
-
-function planQuotaSummary(p: Pick<CloudPlan, 'slug' | 'device_limit' | 'storage_mb' | 'dev_conn_limit' | 'ops_conn_limit'>) {
-  const dev = p.device_limit || (p.slug === 'life' ? 6 : p.slug === 'free' ? 1 : 3)
-  const connText = formatConnShort(p.dev_conn_limit, p.ops_conn_limit)
-  const storage = formatStorageShort(p.storage_mb, p.slug)
-  return `${connText} · ${dev}台设备 · ${storage}`
-}
-
-const currentQuotaSummary = computed(() => {
-  const dLimit = cloud.effectiveDevLimit
-  const oLimit = cloud.effectiveOpsLimit
-  const dStr = dLimit > 0 ? `${devUsedCount.value}/${dLimit}` : `${devUsedCount.value}/不限`
-  const oStr = oLimit > 0 ? `${opsUsedCount.value}/${oLimit}` : `${opsUsedCount.value}/不限`
-  const deviceLim = cloud.user?.device_limit || cloud.quota.device_limit || (plan.value === 'life' ? 6 : isVip.value ? 3 : 1)
-  const storage = formatStorageShort(cloud.user?.storage_mb || cloud.quota.storage_mb, plan.value)
-  return `开发连接 ${dStr} · 运维连接 ${oStr} · ${deviceLim}台设备 · ${storage}`
-})
-
-function buildBenefits(targetSlug: string, opts: { devLimit?: number; opsLimit?: number; deviceLimit?: number; storageMb?: number }) {
-  const vip = targetSlug !== 'free'
-  const isUltra = targetSlug.startsWith('ultra_') || targetSlug === 'life'
-  const dLim = opts.devLimit ?? (isUltra ? 20 : vip ? 10 : 3)
-  const oLim = opts.opsLimit ?? (isUltra ? 20 : vip ? 10 : 3)
-  const devDevices = opts.deviceLimit || (isUltra ? 6 : vip ? 3 : 1)
-  const storageText = formatStorageShort(opts.storageMb, targetSlug).replace('空间', '')
-  const tunnelCount = isUltra ? 10 : vip ? 3 : 1
-
-  return [
-    {
-      key: 'connections',
-      icon: DesktopOutline,
-      title: '开发与运维连接',
-      desc: formatConnDetail(dLim, oLim),
-      free: true,
-      tag: formatConnShort(dLim, oLim),
-    },
-    {
-      key: 'tunnel',
-      icon: GitNetworkOutline,
-      title: '内网穿透',
-      desc: vip ? `最多 ${tunnelCount} 条隧道 · 实时流量监控` : '免费 1 条，VIP 最高 10 条隧道',
-      free: true,
-      tag: vip ? `${tunnelCount} 条` : '免费 1 条',
-    },
-    {
-      key: 'cloud',
-      icon: CloudOutline,
-      title: '端到端加密云存储',
-      desc: vip ? `${storageText} 云空间，图床/云笔记/配置同步` : `免费 ${storageText}，VIP 最高 2GB`,
-      free: true,
-      tag: storageText,
-    },
-    {
-      key: 'sync',
-      icon: SyncOutline,
-      title: '多设备实时同步',
-      desc: vip ? `最多 ${devDevices} 台设备同时在线，连接与配置自动漫游` : `当前 ${devDevices} 台设备，升级 VIP 支持 3–6 台`,
-      free: false,
-      tag: `${devDevices} 台设备`,
-    },
-    {
-      key: 'ai',
-      icon: SparklesOutline,
-      title: 'AI 助手与工具箱',
-      desc: 'AI 查库写 SQL、AI 运维诊断、批量去背景与文件转换',
-      free: false,
-      tag: 'VIP 专享',
-    },
-    {
-      key: 'ops',
-      icon: ServerOutline,
-      title: '运维与压测增强',
-      desc: '多服务器 Docker / 站点一键部署、SSL 自动续期与高并发压测',
-      free: false,
-      tag: 'VIP 专享',
-    },
-    {
-      key: 'beta',
-      icon: FlaskOutline,
-      title: '内测与优先支持',
-      desc: '抢先体验新版本功能，问题反馈优先响应处理',
-      free: false,
-      tag: '优先响应',
-    },
-    {
-      key: 'badge',
-      icon: RibbonOutline,
-      title: 'VIP 专属徽章',
-      desc: '尊贵会员身份标识，全桌面端（Win/Mac/Linux）通用',
-      free: false,
-      tag: '全桌面端',
-    },
-    {
-      key: 'privacy',
-      icon: ShieldOutline,
-      title: '团队与私有化部署',
-      desc: '支持团队共享连接池与私有化同步服务',
-      free: false,
-      soon: true,
-      tag: '规划中',
-    },
-  ]
-}
-
-const benefits = computed(() =>
-  buildBenefits(plan.value, {
-    devLimit: cloud.effectiveDevLimit,
-    opsLimit: cloud.effectiveOpsLimit,
-    deviceLimit: cloud.user?.device_limit || cloud.quota.device_limit,
-    storageMb: cloud.user?.storage_mb || cloud.quota.storage_mb,
-  }),
-)
-
-const payBenefits = computed(() => {
-  const p = selectedPlan.value
-  return buildBenefits(p?.slug || 'year', {
-    devLimit: p?.dev_conn_limit,
-    opsLimit: p?.ops_conn_limit,
-    deviceLimit: p?.device_limit,
-    storageMb: p?.storage_mb,
-  }).filter((b) => !b.soon)
-})
-
 const navItems = [
-  { key: 'vip' as const, label: '会员权益', icon: DiamondOutline },
   { key: 'data' as const, label: '数据管理', icon: CloudOutline },
   { key: 'devices' as const, label: '登录设备', icon: PhonePortraitOutline },
   { key: 'logs' as const, label: '登录日志', icon: TimeOutline },
@@ -424,7 +160,6 @@ watch(
       openRefreshTimer = window.setTimeout(() => {
         if (!props.show) return
         void cloud.refreshUser()
-        void cloud.loadPlans()
         if (nav.value === 'data') void refreshUsage()
         if (nav.value === 'devices') void cloud.loadDevices()
         if (nav.value === 'logs') void cloud.loadLoginLogs()
@@ -438,140 +173,6 @@ watch(nav, (value) => {
   if (value === 'devices') void cloud.loadDevices()
   if (value === 'logs') void cloud.loadLoginLogs()
   if (value === 'data') void refreshUsage()
-})
-
-const qrContent = computed(() => payOrder.value?.qrcode || payOrder.value?.payurl || '')
-
-function stopPayPoll() {
-  if (payPollTimer) {
-    window.clearInterval(payPollTimer)
-    payPollTimer = 0
-  }
-}
-
-async function pollPayOrder(orderNo: string, queryToken: string, seq: number) {
-  if (!payOpen.value || seq !== payReqSeq) return
-  try {
-    const res = await cloudOrderStatus(orderNo, queryToken)
-    if (!payOpen.value || seq !== payReqSeq) return
-    if (payOrder.value && res.qrcode && !payOrder.value.qrcode) {
-      payOrder.value = { ...payOrder.value, qrcode: res.qrcode, payurl: res.payurl || payOrder.value.payurl }
-    }
-    if (res.status === 'paid' && res.licenseCode) {
-      stopPayPoll()
-      paySuccess.value = true
-      try {
-        await cloud.redeem(res.licenseCode)
-        message.success('支付成功，会员权益已自动生效！')
-      } catch (e) {
-        message.warning(`支付成功（激活码 ${res.licenseCode}），自动兑换失败：${String(e)}`)
-      }
-      window.setTimeout(() => {
-        if (paySuccess.value) payOpen.value = false
-      }, 1600)
-    }
-  } catch {
-    /* 轮询单次网络波动忽略 */
-  }
-}
-
-async function createPayOrder() {
-  stopPayPoll()
-  paySuccess.value = false
-  payError.value = ''
-  payOrder.value = null
-  const seq = ++payReqSeq
-
-  if (!plans.value.some((p) => p.id > 0)) {
-    payLoading.value = true
-    try {
-      await cloud.loadPlans()
-    } catch {
-      /* ignore */
-    }
-  }
-  if (!payOpen.value || seq !== payReqSeq) return
-
-  const target = selectedPlan.value
-  if (!target || target.price <= 0 || target.slug === 'free') {
-    payLoading.value = false
-    return
-  }
-  if (target.id <= 0) {
-    payLoading.value = false
-    payError.value = '暂未获取到可用套餐信息，请稍后重试'
-    return
-  }
-  const userEmail = email.value.trim()
-  if (!userEmail.includes('@')) {
-    payLoading.value = false
-    payError.value = '当前账号未绑定有效邮箱，请先登录邮箱账号'
-    return
-  }
-
-  payLoading.value = true
-  try {
-    const order = await cloudOrderCreate(target.id, userEmail, payMethod.value)
-    if (!payOpen.value || seq !== payReqSeq) return
-    payOrder.value = order
-    if (order.orderNo && order.queryToken) {
-      payPollTimer = window.setInterval(() => {
-        void pollPayOrder(order.orderNo, order.queryToken, seq)
-      }, 2500)
-    }
-  } catch (e) {
-    if (seq !== payReqSeq) return
-    payError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    if (seq === payReqSeq) payLoading.value = false
-  }
-}
-
-async function openPayUrl() {
-  const url = payOrder.value?.payurl || 'https://xboard.com.cn/pricing'
-  try {
-    await open(url)
-  } catch (e) {
-    message.error(String(e))
-  }
-}
-
-async function openPay() {
-  if (!plans.value.some((p) => p.id > 0)) {
-    await cloud.loadPlans().catch(() => undefined)
-  }
-  proBilling.value = 'year'
-  ultraBilling.value = 'year'
-  paySlug.value = tierCards.value[1]?.plan.slug || plans.value.find((item) => item.recommended && item.price > 0)?.slug || ''
-  payOpen.value = true
-}
-
-watch([payOpen, paySlug, payMethod], ([opened]) => {
-  if (!opened) {
-    stopPayPoll()
-    payReqSeq += 1
-    return
-  }
-  void createPayOrder()
-})
-
-onUnmounted(() => {
-  stopPayPoll()
-})
-
-function planLabel() {
-  return cloud.planName
-}
-
-function priceText(value: number) {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1)
-}
-
-const storageLimit = computed(() => {
-  const slug = cloud.plan
-  if (slug === 'life') return 2048 * 1024 * 1024
-  if (slug === 'year' || slug === 'month') return 1024 * 1024 * 1024
-  return 100 * 1024 * 1024
 })
 
 const connectionBytes = computed(() => {
@@ -654,14 +255,11 @@ const usageSlices = computed(() => {
   const notes = noteBytes.value
   const images = imageBytes.value
   const cfg = configBytes.value
-  const used = conn + notes + images + cfg
-  const remain = Math.max(0, storageLimit.value - used)
   return [
     { key: 'conn', label: '连接', color: '#3b82f6', bytes: conn },
     { key: 'notes', label: '云笔记', color: '#8b5cf6', bytes: notes },
     { key: 'images', label: '图片', color: '#06b6d4', bytes: images },
     { key: 'cfg', label: '配置', color: '#ec4899', bytes: cfg },
-    { key: 'free', label: '剩余空间', color: '#43b56a', bytes: remain },
   ]
 })
 
@@ -722,25 +320,6 @@ async function confirmMode() {
     }
   }
   message.success(next === 'cloud' ? '已切换为云端数据' : '已切换为离线数据')
-}
-
-function openRedeem() {
-  license.value = ''
-  redeemOpen.value = true
-}
-
-async function redeem() {
-  redeemBusy.value = true
-  try {
-    await cloud.redeem(license.value)
-    redeemOpen.value = false
-    payOpen.value = false
-    message.success(`已开通${cloud.planName}`)
-  } catch (e) {
-    message.error(String(e))
-  } finally {
-    redeemBusy.value = false
-  }
 }
 
 function openPwd() {
@@ -838,12 +417,7 @@ async function submitDelete() {
         <div class="hero-meta">
           <div class="hero-name-row">
             <strong>{{ nick }}</strong>
-            <span class="vip-pill" :class="vipTier" :title="cloud.planName">
-              <svg v-if="vipTier !== 'free'" class="vip-crown" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path d="M2.2 12.2h11.6l.9-7.1-3.3 2.6L8 3.2 4.6 7.7 1.3 5.1l.9 7.1zm.4 1.3h10.8a.6.6 0 0 0 0-1.2H2.6a.6.6 0 0 0 0 1.2z" />
-              </svg>
-              {{ vipBadgeText }}
-            </span>
+            <span class="edition-pill">免费版</span>
           </div>
           <span>{{ email }}</span>
         </div>
@@ -868,37 +442,12 @@ async function submitDelete() {
             退出登录
           </button>
         </aside>
-        <section v-if="nav === 'vip'" class="pane">
-          <div class="vip-banner">
-            <div>
-              <h3>{{ planLabel() }}</h3>
-              <p>
-                {{ isVip ? '已解锁高级会员权益' : '升级高级会员，解锁更多连接数与 VIP 权益' }}
-                <span v-if="cloud.planExpiresAt"> · 到期 {{ cloud.planExpiresAt }}</span>
-              </p>
-              <p class="vip-quota-line">{{ currentQuotaSummary }}</p>
-            </div>
-            <div class="vip-actions">
-              <button type="button" class="old-tip" @click="openRedeem">兑换激活码</button>
-              <NButton type="primary" size="small" @click="openPay">{{ isVip ? '管理套餐' : '立即升级' }}</NButton>
-            </div>
+        <section v-if="nav === 'data'" class="pane data-pane">
+          <div class="edition-banner">
+            <h3>Xboard Free</h3>
+            <p>开发连接、运维连接和内网穿透数量不限，无需购买或激活。</p>
+            <p>已保存 {{ devUsedCount }} 个开发连接，{{ opsUsedCount }} 个运维连接。</p>
           </div>
-          <h4>会员权益</h4>
-          <div class="benefit-grid">
-            <article v-for="item in benefits" :key="item.key" :class="{ locked: !item.free && !isVip }">
-              <span class="b-icon"><NIcon :size="22"><component :is="item.icon" /></NIcon></span>
-              <strong>{{ item.title }}</strong>
-              <p>{{ item.desc }}</p>
-              <small v-if="item.soon">规划中</small>
-              <small v-else-if="item.free || isVip" class="ok">
-                {{ item.tag ? `${item.tag} · 已解锁` : '已解锁' }}
-              </small>
-              <small v-else>{{ item.tag || 'VIP 专享' }}</small>
-            </article>
-          </div>
-          <p class="foot-tip">* 升级高级会员可获得更多云端存储空间</p>
-        </section>
-        <section v-else-if="nav === 'data'" class="pane data-pane">
           <h4 class="quiet">数据模式</h4>
           <button type="button" class="mode-card" :class="{ on: cloud.dataMode === 'offline' }" @click="askMode('offline')">
             <div>
@@ -910,7 +459,7 @@ async function submitDelete() {
           <button type="button" class="mode-card" :class="{ on: cloud.dataMode === 'cloud' }" @click="askMode('cloud')">
             <div>
               <strong>云端数据</strong>
-              <p>数据将会同步到云端，您可以在不同设备上访问和实时编辑这些数据。</p>
+              <p>登录同一账号可同步云笔记。同步连接还需在各设备输入相同的独立口令。</p>
             </div>
             <NIcon v-if="cloud.dataMode === 'cloud'" :size="22" class="gold"><CheckmarkCircleOutline /></NIcon>
           </button>
@@ -923,8 +472,7 @@ async function submitDelete() {
             <small role="status">{{ cloud.syncStatus }}</small>
           </section>
           <div class="usage-head">
-            <h4 class="quiet">云端用量</h4>
-            <button type="button" class="more-space" @click="openPay">更多空间?</button>
+            <h4 class="quiet">数据用量估算</h4>
           </div>
           <div class="usage-box">
             <svg class="donut" viewBox="0 0 160 160" aria-hidden="true">
@@ -1040,213 +588,28 @@ async function submitDelete() {
     </div>
   </NModal>
 
-  <NModal v-model:show="payOpen" :auto-focus="false" :trap-focus="false" :z-index="4500">
-    <div class="pay-win pay-modal">
-      <header class="pay-head">
-        <div>
-          <h3 class="pay-heading">开通会员</h3>
-          <p class="pay-sub">一次付费无自动续费，全桌面端通用，支付完成后自动激活会员</p>
-        </div>
-        <button type="button" class="pay-close" title="关闭" @click="payOpen = false">
-          <NIcon :size="18"><CloseOutline /></NIcon>
-        </button>
-      </header>
-      <div class="pay-split">
-        <div class="pay-left">
-          <div class="pay-plans">
-            <div
-              v-for="card in tierCards"
-              :key="card.key"
-              role="button"
-              tabindex="0"
-              class="plan-card"
-              :class="{ on: selectedPlan.slug === card.plan.slug, rec: card.recommended, 'plan-grid-bg': card.recommended }"
-              @click="selectTier(card.key)"
-              @keydown.enter.prevent="selectTier(card.key)"
-            >
-              <div class="plan-card-top">
-                <span class="plan-en">{{ card.en }}</span>
-                <span v-if="card.recommended" class="plan-badge-pill">推荐方案</span>
-              </div>
-              <div v-if="card.hasToggle" class="plan-toggle" @click.stop>
-                <button
-                  type="button"
-                  :class="{ on: (card.key === 'pro' ? proBilling : ultraBilling) === 'month' }"
-                  @click="setTierBilling(card.key as 'pro' | 'ultra', 'month')"
-                >按月</button>
-                <button
-                  type="button"
-                  :class="{ on: (card.key === 'pro' ? proBilling : ultraBilling) === 'year' }"
-                  @click="setTierBilling(card.key as 'pro' | 'ultra', 'year')"
-                >按年</button>
-                <button
-                  type="button"
-                  :class="{ on: (card.key === 'pro' ? proBilling : ultraBilling) === 'life' }"
-                  @click="setTierBilling(card.key as 'pro' | 'ultra', 'life')"
-                >永久</button>
-              </div>
-              <div v-else class="plan-toggle-spacer" />
-              <span class="plan-name">{{ card.label }}</span>
-              <strong class="plan-price">
-                <em>¥</em>{{ priceText(card.plan.price) }}
-                <small class="plan-period-inline">{{ card.plan.period_label }}</small>
-              </strong>
-              <span class="plan-quota">{{ planQuotaSummary(card.plan) }}</span>
-            </div>
-          </div>
-          <div class="pay-sec-head">
-            <h4>会员权益</h4>
-            <span v-if="selectedPlan" class="pay-sec-meta">
-              {{ selectedPlan.name }} · {{ planQuotaSummary(selectedPlan) }}
-            </span>
-          </div>
-          <div class="pay-list">
-            <div v-for="item in payBenefits" :key="item.key" class="pay-perk">
-              <span class="pay-perk-ico"><NIcon :size="17"><component :is="item.icon" /></NIcon></span>
-              <div class="pay-perk-body">
-                <div class="pay-perk-top">
-                  <strong>{{ item.title }}</strong>
-                  <span v-if="item.tag" class="pay-perk-tag">{{ item.tag }}</span>
-                </div>
-                <p>{{ item.desc }}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <aside class="pay-right">
-          <div class="pay-methods">
-            <button
-              type="button"
-              class="pay-method-btn"
-              :class="{ on: payMethod === 'wxpay' }"
-              @click="payMethod = 'wxpay'"
-            >
-              <svg class="pay-logo" viewBox="0 0 24 24" aria-hidden="true">
-                <rect width="24" height="24" rx="5" fill="#07C160" />
-                <path
-                  fill="#FFFFFF"
-                  d="M9.6 6.2c-3.1 0-5.6 2.1-5.6 4.7 0 1.5.8 2.8 2.1 3.6l-.5 1.7 1.9-1c.7.2 1.4.3 2.1.3h.4c-.1-.4-.2-.8-.2-1.2 0-2.5 2.4-4.5 5.4-4.5h.4c-.5-2.1-2.9-3.6-6-3.6zm-1.9 3.7a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7zm3.8 0a.85.85 0 1 1 0-1.7.85.85 0 0 1 0 1.7zm3.7.7c-2.6 0-4.7 1.7-4.7 3.9s2.1 3.9 4.7 3.9c.6 0 1.2-.1 1.7-.3l1.6.8-.4-1.4c1.1-.7 1.8-1.8 1.8-3 0-2.2-2.1-3.9-4.7-3.9zm-1.6 3.1a.7.7 0 1 1 0-1.4.7.7 0 0 1 0 1.4zm3.2 0a.7.7 0 1 1 0-1.4.7.7 0 0 1 0 1.4z"
-                />
-              </svg>
-              微信支付
-            </button>
-            <button
-              type="button"
-              class="pay-method-btn"
-              :class="{ on: payMethod === 'alipay' }"
-              @click="payMethod = 'alipay'"
-            >
-              <svg class="pay-logo" viewBox="0 0 24 24" aria-hidden="true">
-                <rect width="24" height="24" rx="5" fill="#1677FF" />
-                <path
-                  fill="#FFFFFF"
-                  d="M19.8 15.6c-1.8-.6-3.7-1.4-4.8-1.9.7-1.2 1.2-2.6 1.5-4.1h-3.6V8.2h4.4V7h-4.4V4.8h-1.8c-.2 0-.3.1-.3.3V7H6.6v1.2h4.2v1.4H7.3v1.2h7c-.3 1-.7 2-1.2 2.8-1.5-.6-3.1-1-4.3-.9-1.9.2-3 1.4-2.8 3 .2 1.7 1.7 2.8 3.8 2.8 1.9 0 3.5-1 4.6-2.5 1.3.7 3.5 1.7 5.4 2.5v-2.9zm-10 1.6c-1.4 0-2.2-.6-2.2-1.5 0-.9.8-1.5 2-1.5 1 0 2.1.4 3.2 1-.8 1.2-1.9 2-3 2z"
-                />
-              </svg>
-              支付宝
-            </button>
-          </div>
-
-          <div v-if="selectedPlan" class="pay-summary">
-            <div class="pay-amount"><em>¥</em>{{ priceText(selectedPlan.price) }}</div>
-            <div class="pay-amount-meta">{{ selectedPlan.name }} · {{ selectedPlan.period_label }}</div>
-          </div>
-
-          <div class="pay-qr-box">
-            <div v-if="selectedPlan.price <= 0 || selectedPlan.slug === 'free'" class="pay-qr-state">
-              <strong>免费版 · ¥0</strong>
-              <span>永久免费使用基础功能</span>
-              <NButton size="small" type="primary" style="margin-top: 6px" @click="selectTier('pro')">
-                选择 Pro 专业版升级
-              </NButton>
-            </div>
-            <div v-else-if="paySuccess" class="pay-qr-state ok">
-              <NIcon :size="38"><CheckmarkCircle /></NIcon>
-              <strong>支付成功</strong>
-              <span>会员权益已自动激活</span>
-            </div>
-            <div v-else-if="payLoading" class="pay-qr-state">
-              <NSpin size="medium" />
-              <span>正在拉起支付…</span>
-            </div>
-            <div v-else-if="payError" class="pay-qr-state err">
-              <p>{{ payError }}</p>
-              <NButton size="small" @click="createPayOrder">
-                <template #icon><NIcon><RefreshOutline /></NIcon></template>
-                重新获取
-              </NButton>
-            </div>
-            <div v-else-if="qrContent" class="pay-qr-code">
-              <NQrCode :value="qrContent" :size="168" :padding="6" color="#111111" background-color="#ffffff" />
-            </div>
-            <div v-else class="pay-qr-state">
-              <span>暂无收款码</span>
-              <NButton size="small" @click="createPayOrder">点击刷新</NButton>
-            </div>
-          </div>
-
-          <p class="pay-qr-tip">
-            <template v-if="paySuccess">感谢支持，窗口即将自动关闭</template>
-            <template v-else-if="qrContent">
-              请使用<strong>{{ payMethod === 'alipay' ? '支付宝' : '微信' }}</strong>扫一扫完成支付
-            </template>
-            <template v-else>选择套餐后自动生成收款码</template>
-          </p>
-
-          <div v-if="payOrder?.payurl && !paySuccess" class="pay-alt-link">
-            <button type="button" class="link-btn" @click="openPayUrl">
-              <NIcon :size="13"><OpenOutline /></NIcon>
-              浏览器打开支付页
-            </button>
-            <button type="button" class="link-btn" :disabled="payLoading" @click="createPayOrder">
-              <NIcon :size="13"><RefreshOutline /></NIcon>
-              刷新二维码
-            </button>
-          </div>
-
-          <div class="pay-right-foot">
-            <NButton block size="small" secondary @click="openRedeem">已有激活码？立即兑换</NButton>
-            <p class="pay-terms">
-              支付即同意 <a href="#" @click.prevent="termsOpen = true">《服务条款》</a>，过期不自动续费
-            </p>
-          </div>
-        </aside>
-      </div>
-    </div>
-  </NModal>
-
-  <NModal v-model:show="redeemOpen" :auto-focus="true" :trap-focus="false" :z-index="4600">
-    <div class="pay-win redeem-win">
-      <header class="pay-title">兑换激活码</header>
-      <p class="pay-note">把官网购买邮件里的激活码粘贴到这里，例如 XB-XXXX-XXXX-XXXX。</p>
-      <NInput v-model:value="license" placeholder="XB-XXXX-XXXX-XXXX" size="large" />
-      <NButton type="primary" block size="large" :loading="redeemBusy" class="redeem-btn" @click="redeem">确认兑换</NButton>
-    </div>
-  </NModal>
-
   <NModal v-model:show="pwdOpen" :auto-focus="false" :trap-focus="false" :z-index="4600">
-    <div class="pay-win pwd-win">
+    <div class="account-dialog pwd-win">
       <button type="button" class="pwd-close" @click="pwdOpen = false">
         <NIcon :size="18"><CloseOutline /></NIcon>
       </button>
-      <header class="pay-title">修改密码</header>
+      <header class="dialog-title">修改密码</header>
       <label class="pwd-label">新密码</label>
       <NInput v-model:value="pwd" type="password" show-password-on="click" placeholder="至少8位字母、数字或特殊字符组合" size="large" />
       <label class="pwd-label">确认新密码</label>
       <NInput v-model:value="pwd2" type="password" show-password-on="click" placeholder="再次输入新密码" size="large" />
-      <NButton type="primary" block size="large" :loading="pwdBusy" class="redeem-btn" @click="submitPwd">提交</NButton>
+      <NButton type="primary" block size="large" :loading="pwdBusy" class="submit-btn" @click="submitPwd">提交</NButton>
       <p class="pwd-warn">* 修改密码后其他设备均需要使用新密码重新登录。</p>
     </div>
   </NModal>
 
   <NModal v-model:show="delOpen" :auto-focus="false" :trap-focus="false" :z-index="4600">
-    <div class="pay-win pwd-win">
+    <div class="account-dialog pwd-win">
       <button type="button" class="pwd-close" @click="delOpen = false">
         <NIcon :size="18"><CloseOutline /></NIcon>
       </button>
-      <header class="pay-title">删除账号</header>
-      <p class="pay-note">删除后无法恢复。云端保存的连接同步数据会被清除，本地连接不受影响。已购买的未兑换激活码仍可在新账号使用。</p>
+      <header class="dialog-title">删除账号</header>
+      <p class="dialog-note">删除后无法恢复。云端保存的连接同步数据会被清除，本地连接不受影响。</p>
       <NButton type="error" block size="large" :loading="delBusy" @click="submitDelete">确认删除</NButton>
     </div>
   </NModal>
@@ -1282,12 +645,11 @@ async function submitDelete() {
       </div>
     </div>
   </NModal>
-  <TermsModal v-model:show="termsOpen" />
 </template>
 
 <style scoped>
 .center-win,
-.pay-win {
+.account-dialog {
   background: var(--xb-surface, #fff);
   color: var(--xb-text, #111);
   box-shadow: var(--xb-shadow-lg);
@@ -1367,7 +729,8 @@ async function submitDelete() {
   gap: 8px;
 }
 
-.vip-pill {
+.edition-pill {
+  background: var(--xb-surface-inset);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1378,35 +741,6 @@ async function submitDelete() {
   letter-spacing: 0.04em;
   line-height: 1.3;
   user-select: none;
-}
-
-.vip-pill.free {
-  background: rgba(0, 0, 0, 0.06);
-  color: var(--xb-text-muted);
-}
-
-.vip-pill.pro {
-  background: linear-gradient(135deg, #1f1b14 0%, #3a2e16 100%);
-  color: #f6d57a;
-  border: 1px solid rgba(212, 161, 56, 0.45);
-  box-shadow: 0 2px 8px -2px rgba(212, 161, 56, 0.35);
-}
-
-.vip-pill.ultra {
-  background: linear-gradient(135deg, #2e1065 0%, #5b21b6 55%, #b45309 100%);
-  color: #fef3c7;
-  border: 1px solid rgba(251, 191, 36, 0.5);
-  box-shadow: 0 2px 10px -2px rgba(139, 92, 246, 0.42);
-}
-
-.vip-crown {
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
-}
-
-html.dark .vip-pill.free {
-  background: rgba(255, 255, 255, 0.08);
 }
 
 .hero-meta strong {
@@ -1497,92 +831,24 @@ aside button.nav-logout:hover {
   margin: 0 0 14px;
 }
 
-.vip-banner {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
+.edition-banner {
+  display: grid;
+  gap: 6px;
   padding: 16px 18px;
   border: 1px solid var(--xb-border);
   border-radius: 10px;
   margin-bottom: 18px;
 }
 
-.vip-banner h3 {
+.edition-banner h3 {
   margin: 0 0 4px;
   font-size: 16px;
 }
 
-.vip-banner p {
+.edition-banner p {
   margin: 0;
   font-size: 13px;
   color: var(--xb-text-secondary);
-}
-
-.vip-quota-line {
-  margin-top: 6px !important;
-  font-size: 12px !important;
-  color: var(--xb-text-muted) !important;
-}
-
-.vip-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.old-tip {
-  font-size: 12px;
-  color: var(--xb-primary);
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  padding: 0;
-}
-
-.benefit-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-}
-
-.benefit-grid article {
-  border: 1px solid var(--xb-border);
-  border-radius: 10px;
-  padding: 16px 12px 12px;
-  text-align: center;
-}
-
-.benefit-grid article.locked {
-  opacity: 0.72;
-}
-
-.b-icon {
-  display: inline-flex;
-  color: var(--xb-text-secondary);
-  margin-bottom: 8px;
-}
-
-.benefit-grid strong {
-  display: block;
-  font-size: 13px;
-  margin-bottom: 4px;
-}
-
-.benefit-grid p,
-.benefit-grid small {
-  font-size: 12px;
-  color: var(--xb-text-muted);
-}
-
-.benefit-grid small.ok {
-  color: #16a34a;
-}
-
-.foot-tip {
-  margin: 14px 0 0;
-  font-size: 12px;
-  color: var(--xb-primary);
 }
 
 .mode-card {
@@ -1633,15 +899,6 @@ aside button.nav-logout:hover {
 
 .usage-head h4 {
   margin: 0;
-}
-
-.more-space {
-  border: 0;
-  background: transparent;
-  color: #f5a623;
-  cursor: pointer;
-  font-size: 13px;
-  padding: 0;
 }
 
 .usage-box {
@@ -1910,7 +1167,7 @@ aside button.nav-logout:hover {
   color: #e11d48;
 }
 
-.pay-win {
+.account-dialog {
   width: min(460px, 92vw);
   max-height: 86vh;
   overflow: auto;
@@ -1918,255 +1175,14 @@ aside button.nav-logout:hover {
   padding: 22px 24px 20px;
 }
 
-.pay-win.pay-modal {
-  width: min(920px, 94vw);
-  max-height: 88vh;
-  padding: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.pay-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 18px 24px 14px;
-  border-bottom: 1px solid var(--xb-border);
-  flex-shrink: 0;
-}
-
-.pay-heading {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.pay-sub {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--xb-text-muted);
-}
-
-.pay-close {
-  border: 0;
-  background: transparent;
-  color: var(--xb-text-muted);
-  cursor: pointer;
-  padding: 6px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-
-.pay-close:hover {
-  background: var(--xb-hover, rgba(128, 128, 128, 0.12));
-  color: var(--xb-text);
-}
-
-.pay-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 292px;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.pay-left {
-  padding: 18px 22px 20px;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.pay-right {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 18px 20px 18px;
-  border-left: 1px solid var(--xb-border);
-  background: var(--xb-surface-subtle, rgba(128, 128, 128, 0.03));
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.pay-methods {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  width: 100%;
-}
-
-.pay-method-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 36px;
-  border: 1px solid var(--xb-border);
-  border-radius: 8px;
-  background: var(--xb-surface);
-  color: var(--xb-text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-
-.pay-method-btn.on {
-  border-color: var(--xb-primary);
-  color: var(--xb-text);
-  font-weight: 600;
-  background: color-mix(in srgb, var(--xb-primary) 6%, var(--xb-surface));
-}
-
-.pay-logo {
-  width: 17px;
-  height: 17px;
-  flex-shrink: 0;
-  display: block;
-}
-
-.pay-summary {
-  margin-top: 14px;
-  text-align: center;
-}
-
-.pay-amount {
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1.1;
-  color: var(--xb-primary);
-}
-
-.pay-amount em {
-  font-style: normal;
-  font-size: 15px;
-  margin-right: 2px;
-}
-
-.pay-amount-meta {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--xb-text-muted);
-}
-
-.pay-qr-box {
-  margin-top: 14px;
-  width: 188px;
-  height: 188px;
-  border-radius: 12px;
-  border: 1px solid var(--xb-border);
-  background: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px;
-  box-sizing: border-box;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
-}
-
-.pay-qr-code {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.pay-qr-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  text-align: center;
-  color: #555;
-  font-size: 12px;
-  padding: 8px;
-}
-
-.pay-qr-state.ok {
-  color: #16a34a;
-}
-
-.pay-qr-state.ok strong {
-  font-size: 15px;
-}
-
-.pay-qr-state.err p {
-  margin: 0;
-  color: #e11d48;
-  font-size: 12px;
-  line-height: 1.45;
-  word-break: break-word;
-}
-
-.pay-qr-tip {
-  margin: 12px 0 0;
-  font-size: 12px;
-  color: var(--xb-text-secondary);
-  text-align: center;
-}
-
-.pay-alt-link {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-}
-
-.link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 0;
-  background: transparent;
-  color: var(--xb-primary);
-  font-size: 12px;
-  cursor: pointer;
-  padding: 2px 0;
-}
-
-.link-btn:hover {
-  text-decoration: underline;
-}
-
-.link-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.pay-right-foot {
-  margin-top: auto;
-  padding-top: 16px;
-  width: 100%;
-  border-top: 1px dashed var(--xb-border);
-}
-
-.pay-terms {
-  margin: 8px 0 0;
-  font-size: 11px;
-  color: var(--xb-text-muted);
-  text-align: center;
-  line-height: 1.5;
-}
-
-.pay-terms a {
-  color: var(--xb-primary);
-}
-
-.pay-title {
+.dialog-title {
   text-align: center;
   font-size: 16px;
   font-weight: 700;
   margin-bottom: 18px;
 }
 
-.redeem-win .redeem-btn,
-.pwd-win .redeem-btn {
+.pwd-win .submit-btn {
   margin-top: 14px;
 }
 
@@ -2235,267 +1251,15 @@ aside button.nav-logout:hover {
   color: #e11d48;
 }
 
-.pay-plans {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-}
-
-.pay-plans .plan-card {
-  position: relative;
-  border: 1.5px solid var(--xb-border);
-  background: var(--xb-surface);
-  border-radius: 14px;
-  padding: 14px 14px 14px;
-  cursor: pointer;
-  color: inherit;
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease, transform 0.15s ease;
-}
-
-.pay-plans .plan-card.plan-grid-bg {
-  background-image:
-    linear-gradient(to right, rgba(0, 0, 0, 0.032) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(0, 0, 0, 0.032) 1px, transparent 1px);
-  background-size: 16px 16px;
-}
-
-.plan-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 20px;
-}
-
-.plan-en {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--xb-text-muted);
-}
-
-.plan-badge-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--xb-border);
-  background: var(--xb-surface);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--xb-text-secondary);
-}
-
-.plan-toggle {
-  display: inline-flex;
-  align-self: flex-start;
-  padding: 2px;
-  border-radius: 999px;
-  border: 1px solid var(--xb-border);
-  background: var(--xb-surface);
-  gap: 2px;
-}
-
-.plan-toggle button {
-  border: 0;
-  background: transparent;
-  color: var(--xb-text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-}
-
-.plan-toggle button.on {
-  background: #111;
-  color: #fff;
-}
-
-.plan-toggle-spacer {
-  height: 24px;
-}
-
-.plan-period-inline {
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--xb-text-muted);
-  margin-left: 4px;
-}
-
-html.dark .plan-toggle button.on {
-  background: #fff;
-  color: #111;
-}
-
-.pay-plans .plan-card:hover {
-  border-color: color-mix(in srgb, var(--xb-primary) 55%, var(--xb-border));
-}
-
-.pay-plans .plan-card.on {
-  border-color: var(--xb-primary);
-  background: color-mix(in srgb, var(--xb-primary) 5%, var(--xb-surface));
-  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--xb-primary) 24%, transparent);
-}
-
-.plan-badge {
-  position: absolute;
-  top: -1px;
-  right: 12px;
-  padding: 2px 8px;
-  border-radius: 0 0 6px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--xb-primary);
-  color: var(--xb-on-primary, #fff);
-}
-
-.plan-name {
-  display: block;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.plan-price {
-  display: block;
-  margin: 8px 0 2px;
-  font-size: 30px;
-  line-height: 1.15;
-  font-weight: 700;
-  color: var(--xb-primary);
-}
-
-.plan-price em {
-  font-style: normal;
-  font-size: 15px;
-  margin-right: 2px;
-}
-
-.plan-period {
-  display: block;
-  color: var(--xb-text-muted);
-  font-size: 12px;
-}
-
-.plan-quota {
-  display: block;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--xb-border);
-  font-size: 11.5px;
-  color: var(--xb-text-secondary);
-}
-
-.pay-note {
+.dialog-note {
   margin: 12px 0 16px;
   font-size: 12px;
   color: var(--xb-text-muted);
   line-height: 1.55;
 }
 
-.pay-note a {
-  color: var(--xb-primary);
-}
-
-.pay-sec-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 16px 0 10px;
-}
-
-.pay-sec-head h4 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.pay-sec-meta {
-  font-size: 12px;
-  color: var(--xb-text-muted);
-}
-
-.pay-list {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
-}
-
-.pay-perk {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-  padding: 11px 12px;
-  border: 1px solid var(--xb-border);
-  border-radius: 10px;
-  background: var(--xb-surface-subtle, var(--xb-surface));
-}
-
-.pay-perk-ico {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: color-mix(in srgb, var(--xb-primary) 9%, transparent);
-  color: var(--xb-primary);
-}
-
-.pay-perk-body {
-  min-width: 0;
-  flex: 1;
-}
-
-.pay-perk-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.pay-perk-top strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--xb-text);
-}
-
-.pay-perk-tag {
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--xb-surface-inset, rgba(128, 128, 128, 0.1));
-  color: var(--xb-text-secondary);
-  white-space: nowrap;
-}
-
-.pay-perk-body p {
-  margin: 3px 0 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--xb-text-muted);
-}
-
 @media (max-width: 820px) {
   .center-body {
-    grid-template-columns: 1fr;
-  }
-  .benefit-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
-  .pay-split {
-    grid-template-columns: 1fr;
-    overflow-y: auto;
-  }
-  .pay-right {
-    border-left: 0;
-    border-top: 1px solid var(--xb-border);
-  }
-  .pay-plans,
-  .pay-list {
     grid-template-columns: 1fr;
   }
 }

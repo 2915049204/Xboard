@@ -386,7 +386,7 @@ pub fn force_kill_pid(pid: u32) {
 
 fn tunnel_dir_marker(config_path: &PathBuf) -> Option<String> {
     let normalized = config_path.to_string_lossy().replace('\\', "/");
-    let idx = normalized.find("x-board/tunnels/")?;
+    let idx = normalized.find("x-board-free/tunnels/")?;
     let tail = &normalized[idx..];
     let parts: Vec<&str> = tail.split('/').collect();
     if parts.len() >= 3 {

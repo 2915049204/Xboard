@@ -1,4 +1,8 @@
-# Xboard
+# Xboard Free
+
+This branch removes desktop subscription limits on database connections, server profiles and tunnels. Local use requires no account. Build this branch for the Free installer. Website links below point to the upstream project. Windows stores data separately in `%LOCALAPPDATA%\x-board-free`.
+
+Release builds have no cloud endpoint by default. Set `XB_API_BASE` to your self-hosted server origin before building or launching the app. Sync requires sign-in and a separate passphrase. Public tunnels require a configured domain. External services may charge for usage.
 
 **A desktop workspace for database development, server operations, and API testing on Windows and macOS.**
 
@@ -101,7 +105,7 @@ Tauri starts Vite on `http://localhost:1420` and opens the desktop window. Use t
 | Command | Purpose |
 | --- | --- |
 | `npm run tauri dev` | Run the desktop app against the local API at `http://localhost:5174`. |
-| `npm run tauri pro` | Run the development build against the live API at `https://xboard.com.cn`. Changes can affect live data. |
+| `npm run tauri pro` | Test email registration with a self-hosted production server, defaulting to `http://127.0.0.1:8080`. |
 | `npm run typecheck` | Check Vue components and TypeScript. |
 | `npm run build` | Build the desktop frontend into `dist/`. |
 | `node build.mjs --dry-run` | Preview the packaging commands without changing files or compiling. |

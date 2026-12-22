@@ -30,11 +30,6 @@ export interface AdminPlan {
   sellable?: boolean
 }
 
-export interface AdminQuotaConfig {
-  guestDevConnLimit: number
-  guestOpsConnLimit: number
-}
-
 export interface AdminOrder {
   id: number
   orderNo: string

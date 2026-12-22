@@ -135,7 +135,13 @@ const credentials = { email: 'test@example.org', password: 'test-only', confirmP
 assert.equal((await postAuth(registerPath, { ...credentials, confirmPassword: undefined })).statusCode, 400)
 assert.equal((await postAuth(registerPath, { ...credentials, confirmPassword: 'different' })).statusCode, 400)
 assert.equal(accounts.size, 0)
-assert.ok((await postAuth(registerPath, credentials)).data.token)
+const registered = (await postAuth(registerPath, credentials)).data
+assert.ok(registered.token)
+assert.equal(registered.plan_slug, 'free')
+assert.equal(registered.plan_expires_at, null)
+for (const key of ['dev_conn_limit', 'ops_conn_limit', 'device_limit', 'storage_mb']) {
+  assert.equal(registered[key], 0)
+}
 assert.equal((await postAuth(registerPath, credentials)).statusCode, 400)
 assert.ok((await postAuth('/api/auth/register', { ...credentials, email: 'other@example.org' })).data.user.token)
 assert.equal((await postAuth(registerPath, credentials)).statusCode, 429)
@@ -155,6 +161,24 @@ await assert.rejects(postAuth('/api/cloud/auth/reset-password', verified, 'email
 assert.ok((await postAuth(registerPath, verified, 'email')).data.token)
 await assert.rejects(postAuth(registerPath, verified, 'email'), /验证码/)
 console.log('Registration and password reset checks passed')
+
+{
+  const { routeMembership } = load('xboard-web/server/membership.ts')
+  const req = { headers: {} }
+  const res = { setHeader() {}, end(body) { this.data = JSON.parse(body) } }
+  await routeCloud({}, req, res, '/api/cloud/quota', 'GET', new URLSearchParams())
+  assert.equal(res.data.tier, 'guest')
+  assert.equal(res.data.guest_dev_conn_limit, 0)
+  assert.equal(res.data.guest_ops_conn_limit, 0)
+  await routeCloud({}, req, res, '/api/cloud/plans', 'GET', new URLSearchParams())
+  assert.deepEqual(res.data, [])
+  await routeMembership({}, req, res, '/api/plans', 'GET', null)
+  assert.deepEqual(res.data.plans.map(plan => [plan.price, plan.sellable]), [[0, false]])
+  await routeMembership({}, req, res, '/api/orders', 'POST', null)
+  assert.equal(res.statusCode, 410)
+  assert.equal((await postAuth('/api/cloud/redeem', {})).statusCode, 410)
+  console.log('Free edition quotas and checkout checks passed')
+}
 
 let marker = null
 let writes = 0

@@ -4,11 +4,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
-/// 应用数据目录：%LOCALAPPDATA%/x-board/
+/// 应用数据目录：%LOCALAPPDATA%/x-board-free/
 pub fn app_data_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("x-board")
+        .join("x-board-free")
 }
 
 pub fn app_db_path() -> PathBuf {
@@ -381,7 +381,7 @@ pub fn save_settings(app: tauri::AppHandle, settings: AppSettings) -> Result<App
 #[tauri::command]
 pub fn get_app_info() -> AppInfo {
     AppInfo {
-        name: "Xboard".into(),
+        name: "Xboard Free".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         tauri_version: tauri::VERSION.into(),
         os: std::env::consts::OS.into(),
@@ -420,11 +420,11 @@ fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     let mut cmd = crate::win_process::sys_cmd("reg");
     let out = if enabled {
-        cmd.args(["add", key, "/v", "Xboard", "/t", "REG_SZ", "/d", &exe_quoted, "/f"])
+        cmd.args(["add", key, "/v", "Xboard Free", "/t", "REG_SZ", "/d", &exe_quoted, "/f"])
             .output()
             .map_err(|e| format!("设置开机自启失败: {e}"))?
     } else {
-        cmd.args(["delete", key, "/v", "Xboard", "/f"])
+        cmd.args(["delete", key, "/v", "Xboard Free", "/f"])
             .output()
             .map_err(|e| format!("取消开机自启失败: {e}"))?
     };
@@ -441,8 +441,8 @@ fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
 fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
     use std::process::Command;
     let home = dirs::home_dir().ok_or_else(|| "无法获取用户目录".to_string())?;
-    let plist_path = home.join("Library/LaunchAgents/com.xboard.app.plist");
-    let label = "com.xboard.app";
+    let plist_path = home.join("Library/LaunchAgents/com.xboard.free.plist");
+    let label = "com.xboard.free";
     let uid = Command::new("id")
         .arg("-u")
         .output()
@@ -541,7 +541,7 @@ fn launch_agent_plist(label: &str, target: &std::path::Path) -> String {
 fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
     let home = dirs::home_dir().ok_or_else(|| "无法获取用户目录".to_string())?;
     let dir = home.join(".config/autostart");
-    let desktop = dir.join("xboard.desktop");
+    let desktop = dir.join("xboard-free.desktop");
     if !enabled {
         let _ = std::fs::remove_file(desktop);
         return Ok(());
@@ -549,7 +549,7 @@ fn set_launch_at_startup(enabled: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建自启目录失败: {e}"))?;
     let body = format!(
-        "[Desktop Entry]\nType=Application\nName=Xboard\nExec={}\nX-GNOME-Autostart-enabled=true\n",
+        "[Desktop Entry]\nType=Application\nName=Xboard Free\nExec={}\nX-GNOME-Autostart-enabled=true\n",
         exe.display()
     );
     std::fs::write(desktop, body).map_err(|e| format!("写入开机自启失败: {e}"))?;
